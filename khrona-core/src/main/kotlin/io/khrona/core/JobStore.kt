@@ -7,6 +7,20 @@ import java.util.UUID
 
 interface JobStore {
     suspend fun saveJob(job: JobDefinition)
+
+    /**
+     * Persists or updates a registered [JobDefinition] while atomically preserving persisted
+     * operator-control flags (`paused`, `tombstoned`, `tombstonedAt`) already stored for [job.id].
+     *
+     * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) execute the read-merge-write
+     * atomically without clearing initial seed tracking markers. Returns the merged definition.
+     */
+    suspend fun registerJobDefinition(job: JobDefinition): JobDefinition {
+        val effective = mergeRegisteredJobDefinition(getJob(job.id), job)
+        saveJob(effective)
+        return effective
+    }
+
     suspend fun getJob(jobId: String): JobDefinition?
     suspend fun listJobs(): List<JobDefinition>
 
@@ -14,8 +28,9 @@ interface JobStore {
 
     /**
      * Seeds the initial scheduled execution for a job only if no execution with
-     * [execution.id] already exists and no non-terminal (`PENDING`, `CLAIMED`, or `RUNNING`)
-     * execution currently exists for [execution.jobId].
+     * [execution.id] already exists, no non-terminal (`PENDING`, `CLAIMED`, or `RUNNING`)
+     * execution currently exists for [execution.jobId], and any persisted [JobDefinition] for
+     * [execution.jobId] is not `tombstoned`.
      *
      * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) execute this check
      * and persist a durable seed marker atomically. The default implementation is a non-atomic
@@ -24,6 +39,7 @@ interface JobStore {
      * Returns `true` if [execution] was persisted, or `false` if seeding was skipped.
      */
     suspend fun seedInitialExecution(execution: JobExecution): Boolean {
+        if (getJob(execution.jobId)?.tombstoned == true) return false
         if (getExecution(execution.id) != null) return false
         saveExecution(execution)
         return true
@@ -46,17 +62,22 @@ interface JobStore {
 
     /**
      * Updates the status of execution [id] to [status] and persists [nextExecution]
-     * (such as a recurring follow-up or retry execution) when non-null and not already present.
+     * (such as a recurring follow-up or retry execution) when non-null, not already present,
+     * and the target job for [nextExecution.jobId] is not `tombstoned`.
      *
      * When [workerId] is non-null, the store verifies that [id] is currently in an active
      * (`CLAIMED` or `RUNNING`) state and owned by [workerId] before applying the transition or
      * persisting [nextExecution].
      *
+     * If the job for [nextExecution.jobId] is persisted with `tombstoned == true`, [id] still
+     * transitions to [status] and this method returns `true`, while [nextExecution] is suppressed
+     * atomically inside the same store transaction.
+     *
      * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) execute both steps
      * atomically. The default implementation is a sequential fallback for custom/test stores
      * that updates the status of [id] first (enforcing [workerId] ownership) and only saves
-     * [nextExecution] if the status transition succeeded; production custom stores must override
-     * this method inside a single store transaction.
+     * [nextExecution] if the status transition succeeded and the job is not tombstoned; production
+     * custom stores must override this method inside a single store transaction.
      */
     suspend fun completeExecution(
         id: UUID,
@@ -66,7 +87,7 @@ interface JobStore {
         nextExecution: JobExecution? = null
     ): Boolean {
         if (!updateExecutionStatus(id, status, error, workerId)) return false
-        if (nextExecution != null && getExecution(nextExecution.id) == null) {
+        if (nextExecution != null && getJob(nextExecution.jobId)?.tombstoned != true && getExecution(nextExecution.id) == null) {
             saveExecution(nextExecution)
         }
         return true
@@ -117,11 +138,12 @@ interface JobStore {
      * Atomically transitions an eligible (`PENDING`, or expired `CLAIMED`/`RUNNING`) execution [id]
      * to `CLAIMED` for [workerId] with [leaseDuration].
      *
-     * When a `JobDefinition` exists for the execution's `jobId` with `paused == true`, this method
-     * must atomically refuse the claim and return `false` without mutating the execution. If no
-     * `JobDefinition` is persisted for the execution's `jobId`, claiming proceeds normally.
+     * When a `JobDefinition` exists for the execution's `jobId` with `paused == true` or
+     * `tombstoned == true`, this method must atomically refuse the claim and return `false` without
+     * mutating the execution. If no `JobDefinition` is persisted for the execution's `jobId`,
+     * claiming proceeds normally.
      *
-     * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) serialize this pause check
+     * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) serialize this check
      * atomically with [saveJob]; production custom stores must enforce the same guarantee.
      */
     suspend fun claimExecution(id: UUID, workerId: String, leaseDuration: java.time.Duration): Boolean
@@ -157,4 +179,87 @@ interface JobStore {
         ),
         limit: Int = 1000
     ): Int
+
+    /**
+     * Atomically transitions a `DEAD_LETTERED` execution [deadLetterId] to `REPLAYED` (updating its
+     * error diagnostic when [auditError] is non-null) and persists a new `PENDING` [replayExecution]
+     * for the same `jobId`.
+     *
+     * Rejects replay and returns `false` without mutating either record if [deadLetterId] does not
+     * exist, is no longer `DEAD_LETTERED`, does not match [replayExecution.jobId], if
+     * [replayExecution.id] already exists, or if the job definition exists with `tombstoned == true`.
+     *
+     * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) execute both updates
+     * atomically. The default implementation is a sequential fallback for custom/test stores;
+     * production custom stores must override this method inside a single store transaction.
+     */
+    suspend fun replayDeadLetterExecution(
+        deadLetterId: UUID,
+        replayExecution: JobExecution,
+        auditError: String? = null
+    ): Boolean {
+        require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        val existing = getExecution(deadLetterId) ?: return false
+        if (existing.status != ExecutionStatus.DEAD_LETTERED) return false
+        if (existing.jobId != replayExecution.jobId) return false
+        if (getJob(existing.jobId)?.tombstoned == true) return false
+        if (getExecution(replayExecution.id) != null) return false
+        if (!updateExecutionStatus(deadLetterId, ExecutionStatus.REPLAYED, error = auditError ?: existing.error, workerId = null)) {
+            return false
+        }
+        saveExecution(replayExecution)
+        return true
+    }
+
+    /**
+     * Transitions all `PENDING` executions for [jobId] to `CANCELLED`, updating `error` when [error]
+     * is non-null, and returns the IDs of the cancelled executions.
+     */
+    suspend fun cancelPendingExecutions(
+        jobId: String,
+        error: String? = null
+    ): List<UUID> {
+        val pending = listExecutions(
+            JobExecutionQuery(
+                jobId = jobId,
+                statuses = setOf(ExecutionStatus.PENDING),
+                limit = Int.MAX_VALUE
+            )
+        )
+        val cancelledIds = mutableListOf<UUID>()
+        for (execution in pending) {
+            if (updateExecutionStatus(execution.id, ExecutionStatus.CANCELLED, error = error ?: execution.error, workerId = null)) {
+                cancelledIds.add(execution.id)
+            }
+        }
+        return cancelledIds
+    }
+
+    /**
+     * Permanently deletes the persisted [JobDefinition] (and any seed tracking marker) for [jobId].
+     * Returns `true` if a job definition was deleted, or `false` if no job with [jobId] existed.
+     */
+    suspend fun deleteJob(jobId: String): Boolean =
+        throw UnsupportedOperationException("deleteJob is not implemented by ${this::class.simpleName}")
+
+    companion object {
+        fun mergeRegisteredJobDefinition(
+            existing: JobDefinition?,
+            incoming: JobDefinition
+        ): JobDefinition {
+            if (existing == null) return incoming
+            val effectivePaused = existing.paused || incoming.paused
+            val effectiveTombstoned = existing.tombstoned || incoming.tombstoned
+            val effectiveTombstonedAt = when {
+                existing.tombstoned -> existing.tombstonedAt ?: incoming.tombstonedAt
+                incoming.tombstoned -> incoming.tombstonedAt
+                else -> null
+            }
+            return incoming.copy(
+                paused = effectivePaused,
+                tombstoned = effectiveTombstoned,
+                tombstonedAt = effectiveTombstonedAt
+            )
+        }
+    }
 }

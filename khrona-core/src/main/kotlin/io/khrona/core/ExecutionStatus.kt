@@ -12,7 +12,8 @@ enum class ExecutionStatus {
     DEAD_LETTERED,
     MISFIRED,
     SUPERSEDED,
-    CANCELLED;
+    CANCELLED,
+    REPLAYED;
 
     val isTerminal: Boolean
         get() = when (this) {
@@ -21,7 +22,8 @@ enum class ExecutionStatus {
             DEAD_LETTERED,
             MISFIRED,
             SUPERSEDED,
-            CANCELLED -> true
+            CANCELLED,
+            REPLAYED -> true
             PENDING,
             CLAIMED,
             RUNNING -> false

@@ -183,6 +183,9 @@ class OpenTelemetryKhronaObserverTest {
             assertFalse(beforePositive.containsKey("khrona.retention.deleted"))
 
             observer.onExecutionScheduled("otel-sync", ScheduleReason.RETRY)
+            observer.onExecutionScheduled("otel-sync", ScheduleReason.DEAD_LETTER_REPLAY)
+            observer.onDeadLetterReplayed("otel-sync", ctx.executionId, UUID.randomUUID(), "alice", "secret-payload")
+            observer.onJobTombstoned("otel-sync", 1, "secret-payload")
             observer.onExecutionStarted(ctx, Duration.ofMillis(250))
             observer.onExecutionStarted(ctx, Duration.ofMillis(-25))
             observer.onHeartbeatSucceeded(ctx)
@@ -215,9 +218,13 @@ class OpenTelemetryKhronaObserverTest {
                 2L,
                 metricsByName.getValue("khrona.executions.started").longSumData.points.sumOf { it.value }
             )
+            val scheduledPoints = metricsByName.getValue("khrona.executions.scheduled").longSumData.points
+            assertEquals(2L, scheduledPoints.sumOf { it.value })
             assertEquals(
                 1L,
-                metricsByName.getValue("khrona.executions.scheduled").longSumData.points.sumOf { it.value }
+                scheduledPoints.single {
+                    it.attributes.get(AttributeKey.stringKey("reason")) == "dead_letter_replay"
+                }.value
             )
             val completedPoints = metricsByName.getValue("khrona.executions.completed").longSumData.points
             assertEquals(2L, completedPoints.sumOf { it.value })
