@@ -116,7 +116,8 @@ class JobManagementTest {
             ExecutionStatus.DEAD_LETTERED,
             ExecutionStatus.MISFIRED,
             ExecutionStatus.SUPERSEDED,
-            ExecutionStatus.CANCELLED
+            ExecutionStatus.CANCELLED,
+            ExecutionStatus.REPLAYED
         )
         ExecutionStatus.entries.forEach { status ->
             assertEquals(status in expectedTerminal, status.isTerminal, "Unexpected isTerminal for $status")

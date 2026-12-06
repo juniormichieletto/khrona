@@ -91,10 +91,12 @@ class Scheduler(
                 try {
                     if (!jobsInitialized) {
                         // Register jobs from config into store (retried if store is down at startup)
-                        config.jobs.forEach { persistJobDefinition(it, store) }
+                        val persistedJobs = config.jobs.map { persistJobDefinition(it, store) }
                         if (!isActive) break
-                        config.jobs.forEach { jobDef ->
-                            seedFirstExecution(jobDef, correlationId, store)
+                        persistedJobs.forEach { persistedJob ->
+                            if (!persistedJob.tombstoned) {
+                                seedFirstExecution(persistedJob, correlationId, store)
+                            }
                         }
                         jobsInitialized = true
                         if (!isActive) break
@@ -348,8 +350,8 @@ class Scheduler(
                     return@forEach
                 }
 
-                if (jobDef.paused) {
-                    log.debug("[${execution.jobId}] Skipping execution ${execution.id} because job is paused")
+                if (jobDef.paused || jobDef.tombstoned) {
+                    log.debug("[${execution.jobId}] Skipping execution ${execution.id} because job is ${if (jobDef.tombstoned) "tombstoned" else "paused"}")
                     blockedJobIds.add(execution.jobId)
                     return@forEach
                 }
@@ -731,7 +733,12 @@ class Scheduler(
             }
 
             if (handlerFailure == null) {
-                val nextExecution = buildNextRecurringExecution(execution, jobDef)
+                val nextExecution = if (isJobTombstoned(jobDef.id, claim.store)) {
+                    log.info("[${execution.jobId}] [$correlationId] Skipping recurring next execution because job is tombstoned")
+                    null
+                } else {
+                    buildNextRecurringExecution(execution, jobDef)
+                }
                 if (completeExecutionWithRetry(
                         store = claim.store,
                         id = execution.id,
@@ -758,17 +765,22 @@ class Scheduler(
                 val errorType = ErrorDiagnosticFormatter.typeName(handlerFailure)
                 val formattedError = formatError(handlerFailure)
                 val nextAttempt = execution.attempt + 1
+                val tombstoned = isJobTombstoned(jobDef.id, claim.store)
                 if (nextAttempt < jobDef.retryPolicy.maxAttempts) {
-                    val nextDelay = jobDef.retryPolicy.calculateDelay(nextAttempt)
-                    val nextRun = Instant.now(clock).plus(nextDelay)
-                    val retryExecution = JobExecution(
-                        jobId = execution.jobId,
-                        scheduledAt = nextRun,
-                        attempt = nextAttempt,
-                        payload = execution.payload,
-                        lockKey = jobDef.lockKey,
-                        correlationId = correlationId // Propagate correlationId to retries of the SAME execution
-                    )
+                    val scheduledRetry = if (tombstoned) {
+                        null
+                    } else {
+                        val nextDelay = jobDef.retryPolicy.calculateDelay(nextAttempt)
+                        val nextRun = Instant.now(clock).plus(nextDelay)
+                        nextDelay to JobExecution(
+                            jobId = execution.jobId,
+                            scheduledAt = nextRun,
+                            attempt = nextAttempt,
+                            payload = execution.payload,
+                            lockKey = jobDef.lockKey,
+                            correlationId = correlationId // Propagate correlationId to retries of the SAME execution
+                        )
+                    }
 
                     if (completeExecutionWithRetry(
                             store = claim.store,
@@ -776,19 +788,24 @@ class Scheduler(
                             status = ExecutionStatus.FAILED,
                             error = formattedError,
                             workerId = claim.owner,
-                            nextExecution = retryExecution
+                            nextExecution = scheduledRetry?.second
                         )
                     ) {
-                        log.info("[${execution.jobId}] [$correlationId] Scheduled retry at $nextRun (attempt $nextAttempt)")
-                        safeNotify {
-                            config.observer.onRetryScheduled(
-                                context = executionContext,
-                                nextAttempt = nextAttempt,
-                                delay = nextDelay,
-                                errorType = errorType
-                            )
+                        if (scheduledRetry != null) {
+                            val (nextDelay, retryExecution) = scheduledRetry
+                            log.info("[${execution.jobId}] [$correlationId] Scheduled retry at ${retryExecution.scheduledAt} (attempt $nextAttempt)")
+                            safeNotify {
+                                config.observer.onRetryScheduled(
+                                    context = executionContext,
+                                    nextAttempt = nextAttempt,
+                                    delay = nextDelay,
+                                    errorType = errorType
+                                )
+                            }
+                            safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.RETRY) }
+                        } else {
+                            log.info("[${execution.jobId}] [$correlationId] Skipping retry execution because job is tombstoned")
                         }
-                        safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.RETRY) }
                         recordCompletion(
                             claim = claim,
                             context = executionContext,
@@ -800,7 +817,12 @@ class Scheduler(
                         log.warn("[${execution.jobId}] [$correlationId] Execution ${execution.id} lost ownership before failure transition; skipping retry scheduling")
                     }
                 } else {
-                    val nextExecution = buildNextRecurringExecution(execution, jobDef)
+                    val nextExecution = if (tombstoned) {
+                        log.info("[${execution.jobId}] [$correlationId] Skipping recurring next execution because job is tombstoned")
+                        null
+                    } else {
+                        buildNextRecurringExecution(execution, jobDef)
+                    }
                     if (completeExecutionWithRetry(
                             store = claim.store,
                             id = execution.id,
@@ -958,19 +980,17 @@ class Scheduler(
         validateJob(jobDef)
         handlerRegistry.register(jobDef.id, jobDef.handler)
         val correlationId = MDC.get("correlationId")
-        persistJobDefinition(jobDef, store)
-        seedFirstExecution(jobDef, correlationId, store)
+        val persistedJob = persistJobDefinition(jobDef, store)
+        if (!persistedJob.tombstoned) {
+            seedFirstExecution(persistedJob, correlationId, store)
+        }
     }
 
-    private suspend fun persistJobDefinition(jobDef: JobDefinition, store: JobStore) {
-        val existing = store.getJob(jobDef.id)
-        val effectiveJob = if (existing != null && existing.paused && !jobDef.paused) {
-            jobDef.copy(paused = true)
-        } else {
-            jobDef
-        }
-        store.saveJob(effectiveJob)
-    }
+    private suspend fun persistJobDefinition(jobDef: JobDefinition, store: JobStore): JobDefinition =
+        store.registerJobDefinition(jobDef)
+
+    private suspend fun isJobTombstoned(jobId: String, store: JobStore): Boolean =
+        loadJobDefinition(jobId, store)?.tombstoned == true
 
     private suspend fun seedFirstExecution(jobDef: JobDefinition, correlationId: String?, store: JobStore) {
         // Truncate to seconds to ensure deterministic UUID matching across nodes
@@ -1011,6 +1031,7 @@ class Scheduler(
     suspend fun trigger(jobId: String, payload: Any? = null) {
         val store = this.store
         val jobDef = store.getJob(jobId) ?: throw IllegalArgumentException("Job $jobId not found")
+        check(!jobDef.tombstoned) { "Job $jobId is tombstoned" }
         enqueueManualExecution(jobDef, payload, store)
     }
 
@@ -1018,6 +1039,9 @@ class Scheduler(
         val store = this.store
         val jobDef = store.getJob(jobId)
             ?: return JobControlResult(success = false, reason = "Job '$jobId' not found")
+        if (jobDef.tombstoned) {
+            return JobControlResult(success = false, reason = "Job '$jobId' is tombstoned")
+        }
         val executionId = enqueueManualExecution(jobDef, payload, store)
         val reason = if (jobDef.paused) {
             "Job '$jobId' is paused; execution '$executionId' queued as PENDING until resumed"
@@ -1176,7 +1200,8 @@ class Scheduler(
             job = jobDef,
             paused = jobDef.paused,
             hasLocalHandler = handlerRegistry.hasHandler(jobDef.id),
-            progress = buildJobProgress(jobDef.id, store)
+            progress = buildJobProgress(jobDef.id, store),
+            tombstoned = jobDef.tombstoned
         )
     }
 
@@ -1205,11 +1230,340 @@ class Scheduler(
         val store = this.store
         val existing = store.getJob(jobId)
             ?: return JobControlResult(success = false, reason = "Job '$jobId' not found")
+        if (existing.tombstoned) {
+            return JobControlResult(success = false, reason = "Job '$jobId' is tombstoned")
+        }
         if (existing.paused == paused) {
             val stateLabel = if (paused) "paused" else "active"
             return JobControlResult(success = true, reason = "Job '$jobId' is already $stateLabel")
         }
         store.saveJob(existing.copy(paused = paused))
         return JobControlResult(success = true)
+    }
+
+    suspend fun listDeadLetters(
+        jobId: String? = null,
+        limit: Int = JobExecutionQuery.DEFAULT_LIMIT,
+        scheduledFrom: Instant? = null,
+        scheduledUntil: Instant? = null
+    ): List<JobExecution> = store.listExecutions(
+        JobExecutionQuery(
+            jobId = jobId,
+            statuses = setOf(ExecutionStatus.DEAD_LETTERED),
+            limit = limit,
+            scheduledFrom = scheduledFrom,
+            scheduledUntil = scheduledUntil
+        )
+    )
+
+    suspend fun countDeadLetters(jobId: String? = null): Long =
+        store.countExecutions(
+            JobExecutionQuery(
+                jobId = jobId,
+                statuses = setOf(ExecutionStatus.DEAD_LETTERED)
+            )
+        )
+
+    suspend fun getDeadLetter(executionId: UUID): JobExecution? =
+        store.getExecution(executionId)?.takeIf { it.status == ExecutionStatus.DEAD_LETTERED }
+
+    suspend fun replayDeadLetter(
+        executionId: UUID,
+        scheduledAt: Instant? = null,
+        actor: String? = null,
+        reason: String? = null
+    ): DeadLetterReplayResult {
+        val store = this.store
+        val existing = store.getExecution(executionId)
+            ?: return DeadLetterReplayResult(
+                success = false,
+                sourceExecutionId = executionId,
+                reason = "Execution '$executionId' not found"
+            )
+        if (existing.status != ExecutionStatus.DEAD_LETTERED) {
+            return DeadLetterReplayResult(
+                success = false,
+                sourceExecutionId = executionId,
+                jobId = existing.jobId,
+                reason = "Execution '$executionId' is not DEAD_LETTERED (status=${existing.status})"
+            )
+        }
+        val jobDef = store.getJob(existing.jobId)
+            ?: return DeadLetterReplayResult(
+                success = false,
+                sourceExecutionId = executionId,
+                jobId = existing.jobId,
+                reason = "Job '${existing.jobId}' not found"
+            )
+        if (jobDef.tombstoned) {
+            return DeadLetterReplayResult(
+                success = false,
+                sourceExecutionId = executionId,
+                jobId = jobDef.id,
+                reason = "Job '${jobDef.id}' is tombstoned and cannot be replayed"
+            )
+        }
+
+        val replayId = UUID.randomUUID()
+        val replayScheduledAt = (scheduledAt ?: Instant.now(clock)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+        val correlationId = existing.correlationId ?: existing.id.toString()
+        val replayExecution = JobExecution(
+            id = replayId,
+            jobId = jobDef.id,
+            scheduledAt = replayScheduledAt,
+            status = ExecutionStatus.PENDING,
+            attempt = 0,
+            payload = existing.payload,
+            lockKey = jobDef.lockKey,
+            correlationId = correlationId
+        )
+        val replayedAt = Instant.now(clock)
+        val normalizedActor = actor?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedReason = reason?.trim()?.takeIf { it.isNotEmpty() }
+        val auditError = formatDeadLetterReplayAuditError(
+            originalError = existing.error,
+            replayedExecutionId = replayId,
+            replayedAt = replayedAt,
+            actor = normalizedActor,
+            reason = normalizedReason
+        )
+
+        if (!store.replayDeadLetterExecution(executionId, replayExecution, auditError)) {
+            return DeadLetterReplayResult(
+                success = false,
+                sourceExecutionId = executionId,
+                jobId = jobDef.id,
+                reason = "Execution '$executionId' could not be replayed (already replayed, status changed, or job tombstoned)"
+            )
+        }
+
+        log.info(
+            "[${jobDef.id}] [$correlationId] Replayed dead-letter execution $executionId as $replayId (actor=${normalizedActor ?: "unspecified"}, reason=${normalizedReason ?: "unspecified"})"
+        )
+        safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.DEAD_LETTER_REPLAY) }
+        safeNotify {
+            config.observer.onDeadLetterReplayed(
+                jobId = jobDef.id,
+                sourceExecutionId = executionId,
+                replayedExecutionId = replayId,
+                actor = normalizedActor,
+                reason = normalizedReason
+            )
+        }
+
+        val queuedReason = if (jobDef.paused) {
+            "Job '${jobDef.id}' is paused; replayed execution '$replayId' queued as PENDING until resumed"
+        } else {
+            null
+        }
+        return DeadLetterReplayResult(
+            success = true,
+            sourceExecutionId = executionId,
+            replayedExecutionId = replayId,
+            jobId = jobDef.id,
+            correlationId = correlationId,
+            replayedAt = replayedAt,
+            actor = normalizedActor,
+            auditReason = normalizedReason,
+            reason = queuedReason
+        )
+    }
+
+    suspend fun replayDeadLetters(
+        jobId: String? = null,
+        limit: Int = JobExecutionQuery.DEFAULT_LIMIT,
+        scheduledAt: Instant? = null,
+        actor: String? = null,
+        reason: String? = null
+    ): DeadLetterBatchReplayResult {
+        val deadLetters = listDeadLetters(jobId = jobId, limit = limit)
+        val results = deadLetters.map { execution ->
+            replayDeadLetter(
+                executionId = execution.id,
+                scheduledAt = scheduledAt,
+                actor = actor,
+                reason = reason
+            )
+        }
+        return DeadLetterBatchReplayResult(results)
+    }
+
+    /**
+     * Lists persisted jobs in the configured [JobStore] that do not have a handler registered
+     * in this [Scheduler] instance.
+     *
+     * Note for heterogeneous multi-node deployments: a handler missing on this scheduler node may
+     * still be registered on specialized worker nodes elsewhere in the cluster. Operators should
+     * verify a job is globally removed (or target explicit `jobIds` during reconciliation) before
+     * tombstoning or purging it.
+     */
+    suspend fun listUnregisteredJobs(includeTombstoned: Boolean = false): List<UnregisteredJob> {
+        val store = this.store
+        val activeStatuses = setOf(ExecutionStatus.CLAIMED, ExecutionStatus.RUNNING)
+        return store.listJobs()
+            .filter { !handlerRegistry.hasHandler(it.id) && (includeTombstoned || !it.tombstoned) }
+            .sortedBy { it.id }
+            .map { jobDef ->
+                UnregisteredJob(
+                    job = jobDef,
+                    pendingExecutions = store.countExecutions(
+                        JobExecutionQuery(jobId = jobDef.id, statuses = setOf(ExecutionStatus.PENDING))
+                    ),
+                    activeExecutions = store.countExecutions(
+                        JobExecutionQuery(jobId = jobDef.id, statuses = activeStatuses)
+                    ),
+                    deadLetterExecutions = store.countExecutions(
+                        JobExecutionQuery(jobId = jobDef.id, statuses = setOf(ExecutionStatus.DEAD_LETTERED))
+                    )
+                )
+            }
+    }
+
+    suspend fun tombstoneJob(
+        jobId: String,
+        cancelPendingExecutions: Boolean = true,
+        reason: String? = null
+    ): JobControlResult {
+        val store = this.store
+        val existing = store.getJob(jobId)
+            ?: return JobControlResult(success = false, reason = "Job '$jobId' not found")
+        val normalizedReason = reason?.trim()?.takeIf { it.isNotEmpty() }
+        if (!existing.tombstoned) {
+            store.saveJob(existing.copy(tombstoned = true, tombstonedAt = Instant.now(clock)))
+        }
+        val cancelledIds = if (cancelPendingExecutions) {
+            val cancelError = if (normalizedReason != null) {
+                "Job '$jobId' tombstoned: $normalizedReason"
+            } else {
+                "Job '$jobId' tombstoned"
+            }
+            store.cancelPendingExecutions(jobId, cancelError)
+        } else {
+            emptyList()
+        }
+        if (existing.tombstoned && cancelledIds.isEmpty()) {
+            return JobControlResult(success = true, reason = "Job '$jobId' is already tombstoned")
+        }
+        log.info(
+            "[$jobId] Tombstoned job (cancelledPending=${cancelledIds.size}, reason=${normalizedReason ?: "unspecified"})"
+        )
+        safeNotify { config.observer.onJobTombstoned(jobId, cancelledIds.size, normalizedReason) }
+        return JobControlResult(success = true, affectedExecutionIds = cancelledIds)
+    }
+
+    suspend fun restoreJob(jobId: String): JobControlResult {
+        val store = this.store
+        val existing = store.getJob(jobId)
+            ?: return JobControlResult(success = false, reason = "Job '$jobId' not found")
+        if (!existing.tombstoned) {
+            return JobControlResult(success = true, reason = "Job '$jobId' is not tombstoned")
+        }
+        val restored = existing.copy(tombstoned = false, tombstonedAt = null)
+        store.saveJob(restored)
+        if (handlerRegistry.hasHandler(jobId)) {
+            seedFirstExecution(restored, MDC.get("correlationId"), store)
+        }
+        log.info("[$jobId] Restored tombstoned job")
+        return JobControlResult(success = true)
+    }
+
+    suspend fun purgeTombstonedJob(jobId: String): JobControlResult {
+        val store = this.store
+        val existing = store.getJob(jobId)
+            ?: return JobControlResult(success = false, reason = "Job '$jobId' not found")
+        if (!existing.tombstoned) {
+            return JobControlResult(success = false, reason = "Job '$jobId' must be tombstoned before purging")
+        }
+        if (handlerRegistry.hasHandler(jobId)) {
+            return JobControlResult(success = false, reason = "Job '$jobId' has a locally registered handler and cannot be purged")
+        }
+        val remainingExecutions = store.countExecutions(JobExecutionQuery(jobId = jobId))
+        if (remainingExecutions > 0L) {
+            return JobControlResult(
+                success = false,
+                reason = "Job '$jobId' still has $remainingExecutions persisted execution(s) and cannot be purged"
+            )
+        }
+        val deleted = store.deleteJob(jobId)
+        return JobControlResult(
+            success = deleted,
+            reason = if (deleted) null else "Job '$jobId' not found"
+        )
+    }
+
+    suspend fun reconcileUnregisteredJobs(
+        action: ReconciliationAction = ReconciliationAction.REPORT_ONLY,
+        jobIds: Set<String>? = null,
+        includeTombstoned: Boolean = false,
+        reason: String? = null
+    ): ReconciliationResult {
+        val store = this.store
+        val candidates = listUnregisteredJobs(
+            includeTombstoned = includeTombstoned || action == ReconciliationAction.PURGE_IF_EMPTY
+        ).filter { jobIds == null || it.jobId in jobIds }
+
+        val entries = candidates.map { candidate ->
+            reconcileUnregisteredCandidate(candidate, action, reason, store)
+        }
+        return ReconciliationResult(action = action, entries = entries)
+    }
+
+    private suspend fun reconcileUnregisteredCandidate(
+        candidate: UnregisteredJob,
+        action: ReconciliationAction,
+        reason: String?,
+        store: JobStore
+    ): JobReconciliationEntry {
+        val jobId = candidate.jobId
+        val result: JobControlResult
+        val purged: Boolean
+        when (action) {
+            ReconciliationAction.REPORT_ONLY -> {
+                result = JobControlResult(success = true)
+                purged = false
+            }
+            ReconciliationAction.PAUSE -> {
+                result = pauseJob(jobId)
+                purged = false
+            }
+            ReconciliationAction.TOMBSTONE -> {
+                result = tombstoneJob(jobId, cancelPendingExecutions = true, reason = reason)
+                purged = false
+            }
+            ReconciliationAction.PURGE_IF_EMPTY -> {
+                val tombResult = tombstoneJob(jobId, cancelPendingExecutions = true, reason = reason)
+                if (!tombResult.success) {
+                    result = tombResult
+                    purged = false
+                } else {
+                    val totalExecutions = store.countExecutions(JobExecutionQuery(jobId = jobId))
+                    if (totalExecutions == 0L) {
+                        val purgeRes = purgeTombstonedJob(jobId)
+                        result = JobControlResult(
+                            success = purgeRes.success,
+                            affectedExecutionIds = tombResult.affectedExecutionIds,
+                            reason = purgeRes.reason
+                        )
+                        purged = purgeRes.success
+                    } else {
+                        result = JobControlResult(
+                            success = true,
+                            affectedExecutionIds = tombResult.affectedExecutionIds,
+                            reason = "Job '$jobId' tombstoned; $totalExecutions execution(s) retained in history"
+                        )
+                        purged = false
+                    }
+                }
+            }
+        }
+        return JobReconciliationEntry(
+            jobId = jobId,
+            action = action,
+            result = result,
+            pendingExecutionsBefore = candidate.pendingExecutions,
+            activeExecutionsBefore = candidate.activeExecutions,
+            deadLetterExecutionsBefore = candidate.deadLetterExecutions,
+            purged = purged
+        )
     }
 }

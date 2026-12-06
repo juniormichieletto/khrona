@@ -14,7 +14,8 @@ enum class ScheduleReason {
     INITIAL_SEED,
     RECURRING_NEXT,
     RETRY,
-    MANUAL_TRIGGER
+    MANUAL_TRIGGER,
+    DEAD_LETTER_REPLAY
 }
 
 enum class ExecutionOutcome {
@@ -94,6 +95,20 @@ interface KhronaObserver {
 
     fun onDeadLetterCountSampled(count: Long) {}
 
+    fun onDeadLetterReplayed(
+        jobId: String,
+        sourceExecutionId: UUID,
+        replayedExecutionId: UUID,
+        actor: String? = null,
+        reason: String? = null
+    ) {}
+
+    fun onJobTombstoned(
+        jobId: String,
+        cancelledPendingCount: Int,
+        reason: String? = null
+    ) {}
+
     fun onRetentionCleanup(deletedCount: Int) {}
 
     fun onShutdownCompleted(duration: Duration, clean: Boolean, remainingActiveCount: Int) {}
@@ -164,6 +179,20 @@ class CompositeKhronaObserver(
 
     override fun onDeadLetterCountSampled(count: Long) =
         notifyAll { it.onDeadLetterCountSampled(count) }
+
+    override fun onDeadLetterReplayed(
+        jobId: String,
+        sourceExecutionId: UUID,
+        replayedExecutionId: UUID,
+        actor: String?,
+        reason: String?
+    ) = notifyAll { it.onDeadLetterReplayed(jobId, sourceExecutionId, replayedExecutionId, actor, reason) }
+
+    override fun onJobTombstoned(
+        jobId: String,
+        cancelledPendingCount: Int,
+        reason: String?
+    ) = notifyAll { it.onJobTombstoned(jobId, cancelledPendingCount, reason) }
 
     override fun onRetentionCleanup(deletedCount: Int) =
         notifyAll { it.onRetentionCleanup(deletedCount) }
@@ -265,6 +294,9 @@ class ObservableJobStore(
     override suspend fun saveJob(job: JobDefinition) =
         observe("saveJob") { delegate.saveJob(job) }
 
+    override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition =
+        observe("registerJobDefinition") { delegate.registerJobDefinition(job) }
+
     override suspend fun getJob(jobId: String): JobDefinition? =
         observe("getJob") { delegate.getJob(jobId) }
 
@@ -341,6 +373,24 @@ class ObservableJobStore(
     ): Int = observe("cleanupCompletedExecutions") {
         delegate.cleanupCompletedExecutions(before, statuses, limit)
     }
+
+    override suspend fun replayDeadLetterExecution(
+        deadLetterId: UUID,
+        replayExecution: JobExecution,
+        auditError: String?
+    ): Boolean = observe("replayDeadLetterExecution") {
+        delegate.replayDeadLetterExecution(deadLetterId, replayExecution, auditError)
+    }
+
+    override suspend fun cancelPendingExecutions(
+        jobId: String,
+        error: String?
+    ): List<UUID> = observe("cancelPendingExecutions") {
+        delegate.cancelPendingExecutions(jobId, error)
+    }
+
+    override suspend fun deleteJob(jobId: String): Boolean =
+        observe("deleteJob") { delegate.deleteJob(jobId) }
 }
 
 fun JobStore.observedBy(observer: KhronaObserver): JobStore =

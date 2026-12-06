@@ -993,10 +993,11 @@ class SchedulerCoverageTest {
         val saveJobObserved = CompletableDeferred<Unit>()
         var pollCalls: Int = 0
 
-        override suspend fun saveJob(job: JobDefinition) {
-            super.saveJob(job)
+        override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition {
+            val effective = super.registerJobDefinition(job)
             saveJobObserved.complete(Unit)
             currentCoroutineContext().cancel()
+            return effective
         }
 
         override suspend fun listEligibleExecutions(now: Instant, limit: Int): List<JobExecution> {

@@ -83,9 +83,11 @@ class GeneratedBranchCoverageTest {
             String::class.java,
             Duration::class.java,
             Boolean::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!,
+            Instant::class.java,
             Int::class.javaPrimitiveType!!,
             Class.forName("kotlin.jvm.internal.DefaultConstructorMarker"),
-            args = arrayOf("job", "desc", handler, trigger, RetryPolicy.DEFAULT, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", duration, true, 0, marker)
+            args = arrayOf("job", "desc", handler, trigger, RetryPolicy.DEFAULT, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", duration, true, true, instant, 0, marker)
         )
         construct<JobDefinition>(
             String::class.java,
@@ -98,9 +100,11 @@ class GeneratedBranchCoverageTest {
             String::class.java,
             Duration::class.java,
             Boolean::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!,
+            Instant::class.java,
             Int::class.javaPrimitiveType!!,
             Class.forName("kotlin.jvm.internal.DefaultConstructorMarker"),
-            args = arrayOf("job", "desc", handler, trigger, RetryPolicy.DEFAULT, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", duration, false, 1014, marker)
+            args = arrayOf("job", "desc", handler, trigger, RetryPolicy.DEFAULT, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", duration, false, false, null, 4086, marker)
         )
 
         construct<RetryPolicy>(
@@ -325,10 +329,12 @@ class GeneratedBranchCoverageTest {
                 String::class.java,
                 Duration::class.java,
                 Boolean::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!,
+                Instant::class.java,
                 Int::class.javaPrimitiveType!!,
                 Any::class.java
             ),
-            arrayOf(job, "job-2", "desc", job.handler, job.trigger, retry, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", Duration.ofSeconds(1), true, 0, null)
+            arrayOf(job, "job-2", "desc", job.handler, job.trigger, retry, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", Duration.ofSeconds(1), true, true, instant, 0, null)
         )
         invokeStatic(
             JobDefinition::class.java,
@@ -345,10 +351,12 @@ class GeneratedBranchCoverageTest {
                 String::class.java,
                 Duration::class.java,
                 Boolean::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!,
+                Instant::class.java,
                 Int::class.javaPrimitiveType!!,
                 Any::class.java
             ),
-            arrayOf(job, null, null, null, null, null, null, null, null, null, false, 1023, null)
+            arrayOf(job, null, null, null, null, null, null, null, null, null, false, false, null, 4095, null)
         )
     }
 
@@ -388,8 +396,10 @@ class GeneratedBranchCoverageTest {
             String::class.java,
             Duration::class.java,
             Boolean::class.javaPrimitiveType!!,
+            Boolean::class.javaPrimitiveType!!,
+            Instant::class.java,
             serializationMarker,
-            args = arrayOf(511, "job", "desc", IntervalTrigger(duration), RetryPolicy.DEFAULT, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", duration, true, marker)
+            args = arrayOf(2047, "job", "desc", IntervalTrigger(duration), RetryPolicy.DEFAULT, ConcurrencyPolicy.ALLOW, MisfirePolicy.IGNORE, "lock", duration, true, true, instant, marker)
         )
         construct<RetryPolicy>(
             Int::class.javaPrimitiveType!!,
@@ -544,7 +554,7 @@ class GeneratedBranchCoverageTest {
             activeExecutions = listOf(exec),
             countsByStatus = mapOf(ExecutionStatus.PENDING to 1)
         )
-        val jobDef = JobDefinition(id = "job", trigger = IntervalTrigger(Duration.ofMinutes(1)), paused = true)
+        val jobDef = JobDefinition(id = "job", trigger = IntervalTrigger(Duration.ofMinutes(1)), paused = true, tombstoned = true, tombstonedAt = instant)
         val overview = JobOverview(job = jobDef, paused = true, hasLocalHandler = false, progress = progress)
 
         assertEquals(exec, progress.latestExecution)
@@ -555,6 +565,63 @@ class GeneratedBranchCoverageTest {
         assertEquals(true, overview.paused)
         assertEquals(false, overview.hasLocalHandler)
         assertEquals(progress, overview.progress)
+        assertEquals(true, overview.tombstoned)
+        assertEquals(true, overview.copy(tombstoned = false).let { !it.tombstoned })
+
+        val replayRes = DeadLetterReplayResult(
+            success = true,
+            sourceExecutionId = id,
+            replayedExecutionId = id,
+            jobId = "job",
+            correlationId = "corr",
+            replayedAt = instant,
+            actor = "op",
+            auditReason = "fixed",
+            reason = "queued"
+        )
+        assertEquals(true, replayRes.success)
+        assertEquals(id, replayRes.sourceExecutionId)
+        assertEquals(id, replayRes.replayedExecutionId)
+        assertEquals("job", replayRes.jobId)
+        assertEquals("corr", replayRes.correlationId)
+        assertEquals(instant, replayRes.replayedAt)
+        assertEquals("op", replayRes.actor)
+        assertEquals("fixed", replayRes.auditReason)
+        assertEquals("queued", replayRes.reason)
+        assertEquals(false, DeadLetterReplayResult(success = false, sourceExecutionId = id).success)
+
+        val batchRes = DeadLetterBatchReplayResult(listOf(replayRes, DeadLetterReplayResult(false, UUID.randomUUID())))
+        assertEquals(2, batchRes.results.size)
+        assertEquals(1, batchRes.replayedCount)
+        assertEquals(1, batchRes.failedCount)
+        assertEquals(listOf(id), batchRes.replayedExecutionIds)
+
+        val unreg = UnregisteredJob(jobDef, pendingExecutions = 1L, activeExecutions = 2L, deadLetterExecutions = 3L)
+        assertEquals(jobDef, unreg.job)
+        assertEquals("job", unreg.jobId)
+        assertEquals(true, unreg.paused)
+        assertEquals(true, unreg.tombstoned)
+        assertEquals(instant, unreg.tombstonedAt)
+        assertEquals(1L, unreg.pendingExecutions)
+        assertEquals(2L, unreg.activeExecutions)
+        assertEquals(3L, unreg.deadLetterExecutions)
+
+        val entry = JobReconciliationEntry("job", ReconciliationAction.PURGE_IF_EMPTY, control, 1L, 0L, 0L, purged = true)
+        assertEquals("job", entry.jobId)
+        assertEquals(ReconciliationAction.PURGE_IF_EMPTY, entry.action)
+        assertEquals(control, entry.result)
+        assertEquals(1L, entry.pendingExecutionsBefore)
+        assertEquals(0L, entry.activeExecutionsBefore)
+        assertEquals(0L, entry.deadLetterExecutionsBefore)
+        assertEquals(true, entry.purged)
+        val recRes = ReconciliationResult(ReconciliationAction.PURGE_IF_EMPTY, listOf(entry, entry.copy(jobId = "other", result = JobControlResult(false), purged = false)))
+        assertEquals(ReconciliationAction.PURGE_IF_EMPTY, recRes.action)
+        assertEquals(2, recRes.entries.size)
+        assertEquals(2, recRes.matchedCount)
+        assertEquals(1, recRes.succeededCount)
+        assertEquals(1, recRes.failedCount)
+        assertEquals(listOf(id), recRes.cancelledExecutionIds)
+        assertEquals(listOf("job"), recRes.purgedJobIds)
         assertEquals(true, control.success)
         assertEquals(listOf(id), control.affectedExecutionIds)
         assertEquals("done", control.reason)
@@ -591,6 +658,7 @@ class GeneratedBranchCoverageTest {
         assertNotNull(ScheduleReason.entries)
         assertNotNull(ExecutionOutcome.entries)
         assertNotNull(HeartbeatFailureReason.entries)
+        assertNotNull(ReconciliationAction.entries)
     }
 
     @Test

@@ -131,6 +131,27 @@ class RedisJobStore private constructor(
         commands.hset(keys.jobs, job.id, json.encodeToString(job))
     }
 
+    override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition = inRedisContext {
+        // Optimistic compare-and-set: the script only writes when the stored definition is
+        // unchanged since it was read, so concurrent pause/tombstone flags are never lost.
+        var result: JobDefinition? = null
+        while (result == null) {
+            val existingRaw = commands.hget(keys.jobs, job.id)
+            val existing = existingRaw?.let { json.decodeFromString<JobDefinition>(it) }
+            val effective = JobStore.mergeRegisteredJobDefinition(existing, job)
+            val applied = commands.eval<Long>(
+                REGISTER_JOB_SCRIPT,
+                ScriptOutputType.INTEGER,
+                arrayOf(keys.jobs),
+                job.id,
+                existingRaw ?: "",
+                json.encodeToString(effective)
+            ) == 1L
+            if (applied) result = effective
+        }
+        result
+    }
+
     override suspend fun getJob(jobId: String): JobDefinition? = inRedisContext {
         commands.hget(keys.jobs, jobId)?.let { json.decodeFromString<JobDefinition>(it) }
     }
@@ -148,7 +169,7 @@ class RedisJobStore private constructor(
         commands.eval<Long>(
             SEED_INITIAL_EXECUTION_SCRIPT,
             ScriptOutputType.INTEGER,
-            arrayOf(keys.executions, keys.pending, keys.claimed, keys.running, keys.seededExecutions),
+            arrayOf(keys.executions, keys.pending, keys.claimed, keys.running, keys.seededExecutions, keys.jobs),
             stored.id,
             stored.jobId,
             json.encodeToString(stored),
@@ -176,7 +197,7 @@ class RedisJobStore private constructor(
         commands.eval<Long>(
             UPDATE_EXECUTION_STATUS_SCRIPT,
             ScriptOutputType.INTEGER,
-            arrayOf(keys.executions, keys.pending, keys.claimed, keys.running, keys.executionLocks(id.toString())),
+            arrayOf(keys.executions, keys.pending, keys.claimed, keys.running, keys.executionLocks(id.toString()), keys.jobs),
             id.toString(),
             status.name,
             error ?: "",
@@ -188,7 +209,8 @@ class RedisJobStore private constructor(
             workerId ?: "",
             nextStored?.id ?: "",
             nextStored?.let { json.encodeToString(it) } ?: "",
-            nextStored?.scheduledAt?.toScore()?.toString() ?: ""
+            nextStored?.scheduledAt?.toScore()?.toString() ?: "",
+            nextStored?.jobId ?: ""
         ) == 1L
     }
 
@@ -473,6 +495,57 @@ class RedisJobStore private constructor(
         }
     }
 
+    override suspend fun replayDeadLetterExecution(
+        deadLetterId: UUID,
+        replayExecution: JobExecution,
+        auditError: String?
+    ): Boolean {
+        require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        return inRedisContext {
+            val replayStored = replayExecution.toStored()
+            val hasAuditError = if (auditError != null) "1" else "0"
+            commands.eval<Long>(
+                REPLAY_DEAD_LETTER_SCRIPT,
+                ScriptOutputType.INTEGER,
+                arrayOf(keys.executions, keys.pending, keys.jobs),
+                deadLetterId.toString(),
+                replayStored.id,
+                replayStored.jobId,
+                json.encodeToString(replayStored),
+                replayExecution.scheduledAt.toScore(),
+                Instant.now().toString(),
+                auditError ?: "",
+                hasAuditError
+            ) == 1L
+        }
+    }
+
+    override suspend fun cancelPendingExecutions(
+        jobId: String,
+        error: String?
+    ): List<UUID> = inRedisContext {
+        val hasError = if (error != null) "1" else "0"
+        commands.eval<List<String>>(
+            CANCEL_PENDING_BY_JOB_SCRIPT,
+            ScriptOutputType.MULTI,
+            arrayOf(keys.executions, keys.pending),
+            jobId,
+            Instant.now().toString(),
+            error ?: "",
+            hasError,
+            keys.claimLockPrefix
+        ).map { UUID.fromString(it) }
+    }
+
+    override suspend fun deleteJob(jobId: String): Boolean = inRedisContext {
+        commands.eval<Long>(
+            DELETE_JOB_SCRIPT,
+            ScriptOutputType.INTEGER,
+            arrayOf(keys.jobs, keys.seededExecutions),
+            jobId
+        ) == 1L
+    }
+
     override fun close() {
         connection.close()
         if (ownsClient) {
@@ -610,9 +683,28 @@ class RedisJobStore private constructor(
             return jsons
         """
 
+        private const val REGISTER_JOB_SCRIPT = """
+            local current = redis.call('HGET', KEYS[1], ARGV[1])
+            if not current then
+                current = ''
+            end
+            if current ~= ARGV[2] then
+                return 0
+            end
+            redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+            return 1
+        """
+
         private const val SEED_INITIAL_EXECUTION_SCRIPT = """
             local id = ARGV[1]
             local job_id = ARGV[2]
+            local job_json = redis.call('HGET', KEYS[6], job_id)
+            if job_json then
+                local ok_job, job = pcall(cjson.decode, job_json)
+                if ok_job and type(job) == 'table' and job['tombstoned'] == true then
+                    return 0
+                end
+            end
             if redis.call('HGET', KEYS[5], job_id) == id then
                 return 0
             end
@@ -816,7 +908,7 @@ class RedisJobStore private constructor(
                 local job_json = redis.call('HGET', KEYS[7], job_id)
                 if job_json then
                     local ok, job = pcall(cjson.decode, job_json)
-                    if not ok or type(job) ~= 'table' or job['paused'] == true then
+                    if not ok or type(job) ~= 'table' or job['paused'] == true or job['tombstoned'] == true then
                         return 0
                     end
                 end
@@ -1004,13 +1096,98 @@ class RedisJobStore private constructor(
             end
 
             if ARGV[10] and ARGV[10] ~= '' then
-                if redis.call('HEXISTS', KEYS[1], ARGV[10]) == 0 then
+                local next_blocked = false
+                local next_job_json = redis.call('HGET', KEYS[6], ARGV[13])
+                if next_job_json then
+                    local ok_next, next_job = pcall(cjson.decode, next_job_json)
+                    if ok_next and type(next_job) == 'table' and next_job['tombstoned'] == true then
+                        next_blocked = true
+                    end
+                end
+                if not next_blocked and redis.call('HEXISTS', KEYS[1], ARGV[10]) == 0 then
                     redis.call('HSET', KEYS[1], ARGV[10], ARGV[11])
                     redis.call('ZADD', KEYS[2], tonumber(ARGV[12]), ARGV[10])
                 end
             end
 
             return 1
+        """
+
+        private const val REPLAY_DEAD_LETTER_SCRIPT = """
+            local dead_id = ARGV[1]
+            local replay_id = ARGV[2]
+            local replay_job_id = ARGV[3]
+            local raw = redis.call('HGET', KEYS[1], dead_id)
+            if not raw then
+                return 0
+            end
+            local ok_exec, execution = pcall(cjson.decode, raw)
+            if not ok_exec or type(execution) ~= 'table' then
+                return 0
+            end
+            local status = execution['status'] or 'PENDING'
+            if status ~= 'DEAD_LETTERED' then
+                return 0
+            end
+            if execution['jobId'] ~= replay_job_id then
+                return 0
+            end
+            local job_json = redis.call('HGET', KEYS[3], replay_job_id)
+            if job_json then
+                local ok_job, job = pcall(cjson.decode, job_json)
+                if not ok_job or type(job) ~= 'table' or job['tombstoned'] == true then
+                    return 0
+                end
+            end
+            if redis.call('HEXISTS', KEYS[1], replay_id) == 1 then
+                return 0
+            end
+            execution['status'] = 'REPLAYED'
+            execution['completedAt'] = ARGV[6]
+            if ARGV[8] == '1' then
+                execution['error'] = ARGV[7]
+            end
+            redis.call('HSET', KEYS[1], dead_id, cjson.encode(execution))
+            redis.call('HSET', KEYS[1], replay_id, ARGV[4])
+            redis.call('ZADD', KEYS[2], tonumber(ARGV[5]), replay_id)
+            return 1
+        """
+
+        private const val CANCEL_PENDING_BY_JOB_SCRIPT = """
+            local target_job_id = ARGV[1]
+            local completed_at = ARGV[2]
+            local error_val = ARGV[3]
+            local has_error = ARGV[4]
+            local claim_lock_prefix = ARGV[5]
+            local cancelled = {}
+            local ids = redis.call('ZRANGE', KEYS[2], 0, -1)
+            for _, id in ipairs(ids) do
+                local raw = redis.call('HGET', KEYS[1], id)
+                if raw then
+                    local ok, execution = pcall(cjson.decode, raw)
+                    if ok and type(execution) == 'table' then
+                        local status = execution['status'] or 'PENDING'
+                        if execution['jobId'] == target_job_id and status == 'PENDING' then
+                            execution['status'] = 'CANCELLED'
+                            execution['completedAt'] = completed_at
+                            if has_error == '1' then
+                                execution['error'] = error_val
+                            end
+                            redis.call('HSET', KEYS[1], id, cjson.encode(execution))
+                            redis.call('ZREM', KEYS[2], id)
+                            redis.call('DEL', claim_lock_prefix .. id)
+                            table.insert(cancelled, id)
+                        end
+                    end
+                end
+            end
+            return cancelled
+        """
+
+        private const val DELETE_JOB_SCRIPT = """
+            local deleted = redis.call('HDEL', KEYS[1], ARGV[1])
+            redis.call('HDEL', KEYS[2], ARGV[1])
+            return deleted
         """
     }
 }

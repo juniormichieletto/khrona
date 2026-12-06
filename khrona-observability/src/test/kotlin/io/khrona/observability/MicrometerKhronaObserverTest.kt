@@ -63,6 +63,9 @@ class MicrometerKhronaObserverTest {
 
         observer.onExecutionScheduled("billing-sync", ScheduleReason.INITIAL_SEED)
         observer.onExecutionScheduled("billing-sync", ScheduleReason.MANUAL_TRIGGER)
+        observer.onExecutionScheduled("billing-sync", ScheduleReason.DEAD_LETTER_REPLAY)
+        observer.onDeadLetterReplayed("billing-sync", ctx.executionId, UUID.randomUUID(), "alice", "secret-reason")
+        observer.onJobTombstoned("billing-sync", 2, "secret-tombstone-reason")
         observer.onExecutionStarted(ctx, Duration.ofMillis(125))
         observer.onExecutionStarted(ctx, Duration.ofMillis(-50)) // clamped to zero
         observer.onHeartbeatSucceeded(ctx)
@@ -99,6 +102,13 @@ class MicrometerKhronaObserverTest {
             registry.get("custom.khrona.executions.scheduled")
                 .tag("job_id", "billing-sync")
                 .tag("reason", "manual_trigger")
+                .counter().count()
+        )
+        assertEquals(
+            1.0,
+            registry.get("custom.khrona.executions.scheduled")
+                .tag("job_id", "billing-sync")
+                .tag("reason", "dead_letter_replay")
                 .counter().count()
         )
 

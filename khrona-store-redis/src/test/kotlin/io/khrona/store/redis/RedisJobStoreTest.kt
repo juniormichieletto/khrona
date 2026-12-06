@@ -11,6 +11,7 @@ import io.lettuce.core.event.command.CommandListener
 import io.lettuce.core.event.command.CommandStartedEvent
 import io.lettuce.core.event.command.CommandSucceededEvent
 import io.lettuce.core.protocol.CommandType
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -925,6 +926,105 @@ class RedisJobStoreTest : JobStoreContract {
         val down = store.checkHealth()
         assertEquals(io.khrona.core.HealthStatus.DOWN, down.status)
         assertNotNull(down.errorType)
+    }
+
+    @Test
+    fun `concurrent DLQ replay succeeds atomically once and corrupt job JSON blocks replay`() = runBlocking {
+        val namespace = "dlq-race-redis-${UUID.randomUUID()}"
+        val store1 = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+        val store2 = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+
+        val jobId = "redis-replay-race"
+        store1.saveJob(job(jobId))
+        val dlqExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(10),
+            status = ExecutionStatus.DEAD_LETTERED,
+            error = "boom"
+        )
+        store1.saveExecution(dlqExec)
+
+        val latch = CountDownLatch(1)
+        val deferred1 = async(Dispatchers.IO) {
+            latch.await(5, TimeUnit.SECONDS)
+            store1.replayDeadLetterExecution(
+                dlqExec.id,
+                JobExecution(jobId = jobId, scheduledAt = Instant.now()),
+                auditError = "replay-1"
+            )
+        }
+        val deferred2 = async(Dispatchers.IO) {
+            latch.await(5, TimeUnit.SECONDS)
+            store2.replayDeadLetterExecution(
+                dlqExec.id,
+                JobExecution(jobId = jobId, scheduledAt = Instant.now()),
+                auditError = "replay-2"
+            )
+        }
+        latch.countDown()
+        val results = listOf(deferred1.await(), deferred2.await())
+        assertEquals(1, results.count { it })
+        assertEquals(ExecutionStatus.REPLAYED, store1.getExecution(dlqExec.id)?.status)
+        assertEquals(1, store1.listExecutions(io.khrona.core.JobExecutionQuery(jobId = jobId, statuses = setOf(ExecutionStatus.PENDING))).size)
+
+        // Corrupt job JSON blocks DLQ replay safely
+        val corruptJobId = "redis-corrupt-dlq"
+        val corruptDlq = JobExecution(
+            jobId = corruptJobId,
+            scheduledAt = Instant.now().minusSeconds(5),
+            status = ExecutionStatus.DEAD_LETTERED
+        )
+        store1.saveExecution(corruptDlq)
+        RedisClient.create(redisUri()).use { client ->
+            client.connect().use { conn ->
+                conn.sync().hset("$namespace:jobs", corruptJobId, "{corrupt")
+            }
+        }
+        assertFalse(
+            store1.replayDeadLetterExecution(
+                corruptDlq.id,
+                JobExecution(jobId = corruptJobId, scheduledAt = Instant.now())
+            )
+        )
+        assertEquals(ExecutionStatus.DEAD_LETTERED, store1.getExecution(corruptDlq.id)?.status)
+    }
+
+    @Test
+    fun `cross-node Redis tombstoning blocks claims cancels pending and preserves terminal history`() = runBlocking {
+        val namespace = "tombstone-redis-${UUID.randomUUID()}"
+        val adminStore = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+        val workerStore = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+
+        val jobId = "redis-retired-job"
+        adminStore.saveJob(job(jobId))
+        val p1 = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(10), status = ExecutionStatus.PENDING)
+        val p2 = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(5), status = ExecutionStatus.PENDING)
+        val dlq = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(20), status = ExecutionStatus.DEAD_LETTERED, error = "keep-err")
+        listOf(p1, p2, dlq).forEach { adminStore.saveExecution(it) }
+
+        val adminScheduler = io.khrona.core.Scheduler(
+            io.khrona.core.KhronaConfig().apply {
+                this.store = adminStore
+                pollingInterval = Duration.ofSeconds(10)
+            },
+            CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob())
+        )
+        try {
+            val tombResult = adminScheduler.tombstoneJob(jobId, reason = "eol")
+            assertTrue(tombResult.success)
+            assertEquals(setOf(p1.id, p2.id), tombResult.affectedExecutionIds.toSet())
+
+            assertEquals(ExecutionStatus.CANCELLED, workerStore.getExecution(p1.id)?.status)
+            assertEquals(ExecutionStatus.CANCELLED, workerStore.getExecution(p2.id)?.status)
+            assertEquals(ExecutionStatus.DEAD_LETTERED, workerStore.getExecution(dlq.id)?.status)
+
+            val latePending = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(1), status = ExecutionStatus.PENDING)
+            workerStore.saveExecution(latePending)
+            assertFalse(workerStore.claimExecution(latePending.id, "worker-2", Duration.ofMinutes(1)))
+            assertEquals(ExecutionStatus.PENDING, workerStore.getExecution(latePending.id)?.status)
+        } finally {
+            adminScheduler.stop()
+        }
     }
 
     @AfterEach
