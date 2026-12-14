@@ -1,0 +1,52 @@
+public final class io/khrona/observability/MicrometerKhronaObserver : io/khrona/core/KhronaObserver {
+	public static final field Companion Lio/khrona/observability/MicrometerKhronaObserver$Companion;
+	public static final field DEFAULT_METRIC_PREFIX Ljava/lang/String;
+	public fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/micrometer/core/instrument/MeterRegistry;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun aroundExecution (Lio/khrona/core/ExecutionContext;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun onDeadLetterCountSampled (J)V
+	public fun onDeadLetterReplayed (Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;)V
+	public fun onExecutionCompleted (Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;)V
+	public fun onExecutionScheduled (Ljava/lang/String;Lio/khrona/core/ScheduleReason;)V
+	public fun onExecutionStarted (Lio/khrona/core/ExecutionContext;Ljava/time/Duration;)V
+	public fun onHeartbeatFailed (Lio/khrona/core/ExecutionContext;Lio/khrona/core/HeartbeatFailureReason;)V
+	public fun onHeartbeatSucceeded (Lio/khrona/core/ExecutionContext;)V
+	public fun onJobTombstoned (Ljava/lang/String;ILjava/lang/String;)V
+	public fun onLockContention (Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/ConcurrencyPolicy;)V
+	public fun onRetentionCleanup (I)V
+	public fun onRetryScheduled (Lio/khrona/core/ExecutionContext;ILjava/time/Duration;Ljava/lang/String;)V
+	public fun onShutdownCompleted (Ljava/time/Duration;ZI)V
+	public fun onStaleExecutionsRecovered (I)V
+	public fun onStoreOperation (Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;)V
+}
+
+public final class io/khrona/observability/MicrometerKhronaObserver$Companion {
+}
+
+public final class io/khrona/observability/OpenTelemetryKhronaObserver : io/khrona/core/KhronaObserver, java/lang/AutoCloseable {
+	public static final field Companion Lio/khrona/observability/OpenTelemetryKhronaObserver$Companion;
+	public static final field DEFAULT_INSTRUMENTATION_NAME Ljava/lang/String;
+	public static final field DEFAULT_METRIC_PREFIX Ljava/lang/String;
+	public fun <init> (Lio/opentelemetry/api/OpenTelemetry;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/opentelemetry/api/OpenTelemetry;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun aroundExecution (Lio/khrona/core/ExecutionContext;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun close ()V
+	public fun onDeadLetterCountSampled (J)V
+	public fun onDeadLetterReplayed (Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;)V
+	public fun onExecutionCompleted (Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;)V
+	public fun onExecutionScheduled (Ljava/lang/String;Lio/khrona/core/ScheduleReason;)V
+	public fun onExecutionStarted (Lio/khrona/core/ExecutionContext;Ljava/time/Duration;)V
+	public fun onHeartbeatFailed (Lio/khrona/core/ExecutionContext;Lio/khrona/core/HeartbeatFailureReason;)V
+	public fun onHeartbeatSucceeded (Lio/khrona/core/ExecutionContext;)V
+	public fun onJobTombstoned (Ljava/lang/String;ILjava/lang/String;)V
+	public fun onLockContention (Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/ConcurrencyPolicy;)V
+	public fun onRetentionCleanup (I)V
+	public fun onRetryScheduled (Lio/khrona/core/ExecutionContext;ILjava/time/Duration;Ljava/lang/String;)V
+	public fun onShutdownCompleted (Ljava/time/Duration;ZI)V
+	public fun onStaleExecutionsRecovered (I)V
+	public fun onStoreOperation (Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;)V
+}
+
+public final class io/khrona/observability/OpenTelemetryKhronaObserver$Companion {
+}
+

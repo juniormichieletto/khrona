@@ -1,0 +1,130 @@
+public final class io/khrona/store/jdbc/H2Dialect : io/khrona/store/jdbc/JdbcDialect {
+	public fun <init> ()V
+	public fun claimExecutionSql ()Ljava/lang/String;
+	public fun cleanupCompletedExecutionsSql (I)Ljava/lang/String;
+	public fun countExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun healthCheckSql ()Ljava/lang/String;
+	public fun heartbeatSql ()Ljava/lang/String;
+	public fun isLockHeldSql (Z)Ljava/lang/String;
+	public fun listEligibleExecutionsSql ()Ljava/lang/String;
+	public fun listEligibleExecutionsSql (I)Ljava/lang/String;
+	public fun listExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun resetExpiredExecutionsSql ()Ljava/lang/String;
+	public fun selectJobForClaimSql ()Ljava/lang/String;
+	public fun upsertExecutionSql ()Ljava/lang/String;
+	public fun upsertJobSql ()Ljava/lang/String;
+}
+
+public abstract interface class io/khrona/store/jdbc/JdbcDialect {
+	public abstract fun claimExecutionSql ()Ljava/lang/String;
+	public abstract fun cleanupCompletedExecutionsSql (I)Ljava/lang/String;
+	public fun countExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun healthCheckSql ()Ljava/lang/String;
+	public abstract fun heartbeatSql ()Ljava/lang/String;
+	public abstract fun isLockHeldSql (Z)Ljava/lang/String;
+	public static synthetic fun isLockHeldSql$default (Lio/khrona/store/jdbc/JdbcDialect;ZILjava/lang/Object;)Ljava/lang/String;
+	public abstract fun listEligibleExecutionsSql ()Ljava/lang/String;
+	public fun listEligibleExecutionsSql (I)Ljava/lang/String;
+	public fun listExecutionsSql (ZIZZ)Ljava/lang/String;
+	public abstract fun resetExpiredExecutionsSql ()Ljava/lang/String;
+	public fun selectJobForClaimSql ()Ljava/lang/String;
+	public abstract fun upsertExecutionSql ()Ljava/lang/String;
+	public abstract fun upsertJobSql ()Ljava/lang/String;
+}
+
+public final class io/khrona/store/jdbc/JdbcDialect$DefaultImpls {
+	public static fun countExecutionsSql (Lio/khrona/store/jdbc/JdbcDialect;ZIZZ)Ljava/lang/String;
+	public static fun healthCheckSql (Lio/khrona/store/jdbc/JdbcDialect;)Ljava/lang/String;
+	public static synthetic fun isLockHeldSql$default (Lio/khrona/store/jdbc/JdbcDialect;ZILjava/lang/Object;)Ljava/lang/String;
+	public static fun listEligibleExecutionsSql (Lio/khrona/store/jdbc/JdbcDialect;I)Ljava/lang/String;
+	public static fun listExecutionsSql (Lio/khrona/store/jdbc/JdbcDialect;ZIZZ)Ljava/lang/String;
+	public static fun selectJobForClaimSql (Lio/khrona/store/jdbc/JdbcDialect;)Ljava/lang/String;
+}
+
+public final class io/khrona/store/jdbc/JdbcJobStore : io/khrona/core/JobStore {
+	public static final field Companion Lio/khrona/store/jdbc/JdbcJobStore$Companion;
+	public static final field DEFAULT_QUERY_TIMEOUT_SECONDS I
+	public fun <init> (Ljavax/sql/DataSource;Lio/khrona/store/jdbc/JdbcDialect;ILkotlinx/coroutines/CoroutineDispatcher;)V
+	public synthetic fun <init> (Ljavax/sql/DataSource;Lio/khrona/store/jdbc/JdbcDialect;ILkotlinx/coroutines/CoroutineDispatcher;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun cancelPendingExecutions (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun checkHealth (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun claimExecution (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun cleanupCompletedExecutions (Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun completeExecution (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun countExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun deleteJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun heartbeat (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun isLockHeld (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listJobs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun migrate (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun registerJobDefinition (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun updateExecutionStatus (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/khrona/store/jdbc/JdbcJobStore$Companion {
+	public final fun resolveDialect (Ljavax/sql/DataSource;)Lio/khrona/store/jdbc/JdbcDialect;
+}
+
+public final class io/khrona/store/jdbc/MySqlDialect : io/khrona/store/jdbc/JdbcDialect {
+	public fun <init> ()V
+	public fun claimExecutionSql ()Ljava/lang/String;
+	public fun cleanupCompletedExecutionsSql (I)Ljava/lang/String;
+	public fun countExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun healthCheckSql ()Ljava/lang/String;
+	public fun heartbeatSql ()Ljava/lang/String;
+	public fun isLockHeldSql (Z)Ljava/lang/String;
+	public fun listEligibleExecutionsSql ()Ljava/lang/String;
+	public fun listEligibleExecutionsSql (I)Ljava/lang/String;
+	public fun listExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun resetExpiredExecutionsSql ()Ljava/lang/String;
+	public fun selectJobForClaimSql ()Ljava/lang/String;
+	public fun upsertExecutionSql ()Ljava/lang/String;
+	public fun upsertJobSql ()Ljava/lang/String;
+}
+
+public final class io/khrona/store/jdbc/OracleDialect : io/khrona/store/jdbc/JdbcDialect {
+	public fun <init> ()V
+	public fun claimExecutionSql ()Ljava/lang/String;
+	public fun cleanupCompletedExecutionsSql (I)Ljava/lang/String;
+	public fun countExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun healthCheckSql ()Ljava/lang/String;
+	public fun heartbeatSql ()Ljava/lang/String;
+	public fun isLockHeldSql (Z)Ljava/lang/String;
+	public fun listEligibleExecutionsSql ()Ljava/lang/String;
+	public fun listEligibleExecutionsSql (I)Ljava/lang/String;
+	public fun listExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun resetExpiredExecutionsSql ()Ljava/lang/String;
+	public final fun selectCompletedExecutionsForCleanupSql (I)Ljava/lang/String;
+	public fun selectJobForClaimSql ()Ljava/lang/String;
+	public fun upsertExecutionSql ()Ljava/lang/String;
+	public fun upsertJobSql ()Ljava/lang/String;
+}
+
+public final class io/khrona/store/jdbc/PostgresDialect : io/khrona/store/jdbc/JdbcDialect {
+	public fun <init> ()V
+	public fun claimExecutionSql ()Ljava/lang/String;
+	public fun cleanupCompletedExecutionsSql (I)Ljava/lang/String;
+	public fun countExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun healthCheckSql ()Ljava/lang/String;
+	public fun heartbeatSql ()Ljava/lang/String;
+	public fun isLockHeldSql (Z)Ljava/lang/String;
+	public fun listEligibleExecutionsSql ()Ljava/lang/String;
+	public fun listEligibleExecutionsSql (I)Ljava/lang/String;
+	public fun listExecutionsSql (ZIZZ)Ljava/lang/String;
+	public fun resetExpiredExecutionsSql ()Ljava/lang/String;
+	public fun selectJobForClaimSql ()Ljava/lang/String;
+	public fun upsertExecutionSql ()Ljava/lang/String;
+	public fun upsertJobSql ()Ljava/lang/String;
+}
+

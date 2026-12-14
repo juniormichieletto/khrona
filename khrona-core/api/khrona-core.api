@@ -1,0 +1,956 @@
+public final class io/khrona/core/CompositeKhronaObserver : io/khrona/core/KhronaObserver {
+	public fun <init> (Ljava/util/List;)V
+	public fun aroundExecution (Lio/khrona/core/ExecutionContext;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getObservers ()Ljava/util/List;
+	public fun onDeadLetterCountSampled (J)V
+	public fun onDeadLetterReplayed (Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;)V
+	public fun onExecutionCompleted (Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;)V
+	public fun onExecutionScheduled (Ljava/lang/String;Lio/khrona/core/ScheduleReason;)V
+	public fun onExecutionStarted (Lio/khrona/core/ExecutionContext;Ljava/time/Duration;)V
+	public fun onHeartbeatFailed (Lio/khrona/core/ExecutionContext;Lio/khrona/core/HeartbeatFailureReason;)V
+	public fun onHeartbeatSucceeded (Lio/khrona/core/ExecutionContext;)V
+	public fun onJobTombstoned (Ljava/lang/String;ILjava/lang/String;)V
+	public fun onLockContention (Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/ConcurrencyPolicy;)V
+	public fun onRetentionCleanup (I)V
+	public fun onRetryScheduled (Lio/khrona/core/ExecutionContext;ILjava/time/Duration;Ljava/lang/String;)V
+	public fun onShutdownCompleted (Ljava/time/Duration;ZI)V
+	public fun onStaleExecutionsRecovered (I)V
+	public fun onStoreOperation (Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;)V
+}
+
+public final class io/khrona/core/ConcurrencyPolicy : java/lang/Enum {
+	public static final field ALLOW Lio/khrona/core/ConcurrencyPolicy;
+	public static final field FORBID Lio/khrona/core/ConcurrencyPolicy;
+	public static final field REPLACE Lio/khrona/core/ConcurrencyPolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/ConcurrencyPolicy;
+	public static fun values ()[Lio/khrona/core/ConcurrencyPolicy;
+}
+
+public final class io/khrona/core/CronTrigger : io/khrona/core/Trigger {
+	public static final field Companion Lio/khrona/core/CronTrigger$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getContext ()Ljava/lang/String;
+	public final fun getExpression ()Ljava/lang/String;
+	public final fun getTimeZone ()Ljava/lang/String;
+	public fun nextExecutionTime (Ljava/time/Instant;)Ljava/time/Instant;
+}
+
+public final synthetic class io/khrona/core/CronTrigger$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/khrona/core/CronTrigger$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/khrona/core/CronTrigger;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/khrona/core/CronTrigger;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/CronTrigger$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/DeadLetterBatchReplayResult {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lio/khrona/core/DeadLetterBatchReplayResult;
+	public static synthetic fun copy$default (Lio/khrona/core/DeadLetterBatchReplayResult;Ljava/util/List;ILjava/lang/Object;)Lio/khrona/core/DeadLetterBatchReplayResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFailedCount ()I
+	public final fun getReplayedCount ()I
+	public final fun getReplayedExecutionIds ()Ljava/util/List;
+	public final fun getResults ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/DeadLetterReplayResult {
+	public fun <init> (ZLjava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ZLjava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/util/UUID;
+	public final fun component3 ()Ljava/util/UUID;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/time/Instant;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (ZLjava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lio/khrona/core/DeadLetterReplayResult;
+	public static synthetic fun copy$default (Lio/khrona/core/DeadLetterReplayResult;ZLjava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/khrona/core/DeadLetterReplayResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActor ()Ljava/lang/String;
+	public final fun getAuditReason ()Ljava/lang/String;
+	public final fun getCorrelationId ()Ljava/lang/String;
+	public final fun getJobId ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getReplayedAt ()Ljava/time/Instant;
+	public final fun getReplayedExecutionId ()Ljava/util/UUID;
+	public final fun getSourceExecutionId ()Ljava/util/UUID;
+	public final fun getSuccess ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/DslKt {
+	public static final fun Khrona (Lkotlin/jvm/functions/Function1;)Lio/khrona/core/KhronaConfig;
+}
+
+public final class io/khrona/core/DurationSerializer : kotlinx/serialization/KSerializer {
+	public static final field INSTANCE Lio/khrona/core/DurationSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/time/Duration;
+	public fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/time/Duration;)V
+}
+
+public abstract interface class io/khrona/core/ErrorDiagnosticFormatter {
+	public static final field Companion Lio/khrona/core/ErrorDiagnosticFormatter$Companion;
+	public static final field DEFAULT_MAX_LENGTH I
+	public abstract fun format (Ljava/lang/Throwable;)Ljava/lang/String;
+}
+
+public final class io/khrona/core/ErrorDiagnosticFormatter$Companion {
+	public static final field DEFAULT_MAX_LENGTH I
+	public final fun bounded (I)Lio/khrona/core/ErrorDiagnosticFormatter;
+	public static synthetic fun bounded$default (Lio/khrona/core/ErrorDiagnosticFormatter$Companion;IILjava/lang/Object;)Lio/khrona/core/ErrorDiagnosticFormatter;
+	public final fun getDEFAULT ()Lio/khrona/core/ErrorDiagnosticFormatter;
+	public final fun typeName (Ljava/lang/Throwable;)Ljava/lang/String;
+}
+
+public final class io/khrona/core/ExecutionContext {
+	public fun <init> (Ljava/util/UUID;Ljava/lang/String;ILjava/time/Instant;Ljava/lang/Object;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public final fun checkpoint (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun decodePayload (Lkotlinx/serialization/DeserializationStrategy;Lkotlinx/serialization/json/Json;)Ljava/lang/Object;
+	public static synthetic fun decodePayload$default (Lio/khrona/core/ExecutionContext;Lkotlinx/serialization/DeserializationStrategy;Lkotlinx/serialization/json/Json;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getAttempt ()I
+	public final fun getCorrelationId ()Ljava/lang/String;
+	public final fun getExecutionId ()Ljava/util/UUID;
+	public final fun getJobId ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/Object;
+	public final fun getScheduledAt ()Ljava/time/Instant;
+}
+
+public final class io/khrona/core/ExecutionOutcome : java/lang/Enum {
+	public static final field CANCELLED Lio/khrona/core/ExecutionOutcome;
+	public static final field DEAD_LETTERED Lio/khrona/core/ExecutionOutcome;
+	public static final field FAILED_RETRY Lio/khrona/core/ExecutionOutcome;
+	public static final field MISFIRED Lio/khrona/core/ExecutionOutcome;
+	public static final field SHUTDOWN_CHECKPOINT Lio/khrona/core/ExecutionOutcome;
+	public static final field SUCCESS Lio/khrona/core/ExecutionOutcome;
+	public static final field SUPERSEDED Lio/khrona/core/ExecutionOutcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/ExecutionOutcome;
+	public static fun values ()[Lio/khrona/core/ExecutionOutcome;
+}
+
+public final class io/khrona/core/ExecutionStatus : java/lang/Enum {
+	public static final field CANCELLED Lio/khrona/core/ExecutionStatus;
+	public static final field CLAIMED Lio/khrona/core/ExecutionStatus;
+	public static final field Companion Lio/khrona/core/ExecutionStatus$Companion;
+	public static final field DEAD_LETTERED Lio/khrona/core/ExecutionStatus;
+	public static final field FAILED Lio/khrona/core/ExecutionStatus;
+	public static final field MISFIRED Lio/khrona/core/ExecutionStatus;
+	public static final field PENDING Lio/khrona/core/ExecutionStatus;
+	public static final field REPLAYED Lio/khrona/core/ExecutionStatus;
+	public static final field RUNNING Lio/khrona/core/ExecutionStatus;
+	public static final field SUCCESS Lio/khrona/core/ExecutionStatus;
+	public static final field SUPERSEDED Lio/khrona/core/ExecutionStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun isTerminal ()Z
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/ExecutionStatus;
+	public static fun values ()[Lio/khrona/core/ExecutionStatus;
+}
+
+public final class io/khrona/core/ExecutionStatus$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/HealthStatus : java/lang/Enum {
+	public static final field DEGRADED Lio/khrona/core/HealthStatus;
+	public static final field DOWN Lio/khrona/core/HealthStatus;
+	public static final field STARTING Lio/khrona/core/HealthStatus;
+	public static final field STOPPED Lio/khrona/core/HealthStatus;
+	public static final field UP Lio/khrona/core/HealthStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/HealthStatus;
+	public static fun values ()[Lio/khrona/core/HealthStatus;
+}
+
+public final class io/khrona/core/HeartbeatFailureReason : java/lang/Enum {
+	public static final field LEASE_BUDGET_EXCEEDED Lio/khrona/core/HeartbeatFailureReason;
+	public static final field LOST_OWNERSHIP_OR_EXPIRED Lio/khrona/core/HeartbeatFailureReason;
+	public static final field STORE_ERROR Lio/khrona/core/HeartbeatFailureReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/HeartbeatFailureReason;
+	public static fun values ()[Lio/khrona/core/HeartbeatFailureReason;
+}
+
+public final class io/khrona/core/InstantSerializer : kotlinx/serialization/KSerializer {
+	public static final field INSTANCE Lio/khrona/core/InstantSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/time/Instant;
+	public fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/time/Instant;)V
+}
+
+public final class io/khrona/core/IntervalTrigger : io/khrona/core/Trigger {
+	public static final field Companion Lio/khrona/core/IntervalTrigger$Companion;
+	public synthetic fun <init> (JJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/time/Duration;Ljava/time/Duration;)V
+	public synthetic fun <init> (Ljava/time/Duration;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getInitialDelay ()Ljava/time/Duration;
+	public final fun getInterval ()Ljava/time/Duration;
+	public fun nextExecutionTime (Ljava/time/Instant;)Ljava/time/Instant;
+}
+
+public final synthetic class io/khrona/core/IntervalTrigger$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/khrona/core/IntervalTrigger$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/khrona/core/IntervalTrigger;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/khrona/core/IntervalTrigger;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/IntervalTrigger$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/JobBuilder {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun at (Ljava/time/Instant;)V
+	public final fun build ()Lio/khrona/core/JobDefinition;
+	public final fun cron (Ljava/lang/String;)V
+	public final fun cron (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun cron (Ljava/lang/String;Ljava/time/ZoneId;)V
+	public final fun every (Ljava/time/Duration;)V
+	public final fun every-LRDsOJo (J)V
+	public final fun execute (Lkotlin/jvm/functions/Function3;)V
+	public final fun getConcurrencyPolicy ()Lio/khrona/core/ConcurrencyPolicy;
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLockKey ()Ljava/lang/String;
+	public final fun getMisfirePolicy ()Lio/khrona/core/MisfirePolicy;
+	public final fun getPaused ()Z
+	public final fun getRetryPolicy ()Lio/khrona/core/RetryPolicy;
+	public final fun getTimeout ()Ljava/time/Duration;
+	public final fun getTrigger ()Lio/khrona/core/Trigger;
+	public final fun once ()V
+	public final fun retry (Lkotlin/jvm/functions/Function1;)V
+	public final fun setConcurrencyPolicy (Lio/khrona/core/ConcurrencyPolicy;)V
+	public final fun setDescription (Ljava/lang/String;)V
+	public final fun setLockKey (Ljava/lang/String;)V
+	public final fun setMisfirePolicy (Lio/khrona/core/MisfirePolicy;)V
+	public final fun setPaused (Z)V
+	public final fun setRetryPolicy (Lio/khrona/core/RetryPolicy;)V
+	public final fun setTimeout (Ljava/time/Duration;)V
+	public final fun setTrigger (Lio/khrona/core/Trigger;)V
+	public final fun timeout (Ljava/time/Duration;)V
+	public final fun timeout-LRDsOJo (J)V
+}
+
+public final class io/khrona/core/JobControlResult {
+	public fun <init> (ZLjava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZLjava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (ZLjava/util/List;Ljava/lang/String;)Lio/khrona/core/JobControlResult;
+	public static synthetic fun copy$default (Lio/khrona/core/JobControlResult;ZLjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lio/khrona/core/JobControlResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAffectedExecutionIds ()Ljava/util/List;
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getSuccess ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/JobDefinition {
+	public static final field Companion Lio/khrona/core/JobDefinition$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lio/khrona/core/Trigger;Lio/khrona/core/RetryPolicy;Lio/khrona/core/ConcurrencyPolicy;Lio/khrona/core/MisfirePolicy;Ljava/lang/String;Ljava/time/Duration;ZZLjava/time/Instant;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lio/khrona/core/Trigger;Lio/khrona/core/RetryPolicy;Lio/khrona/core/ConcurrencyPolicy;Lio/khrona/core/MisfirePolicy;Ljava/lang/String;Ljava/time/Duration;ZZLjava/time/Instant;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Z
+	public final fun component11 ()Z
+	public final fun component12 ()Ljava/time/Instant;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lkotlin/jvm/functions/Function3;
+	public final fun component4 ()Lio/khrona/core/Trigger;
+	public final fun component5 ()Lio/khrona/core/RetryPolicy;
+	public final fun component6 ()Lio/khrona/core/ConcurrencyPolicy;
+	public final fun component7 ()Lio/khrona/core/MisfirePolicy;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/time/Duration;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lio/khrona/core/Trigger;Lio/khrona/core/RetryPolicy;Lio/khrona/core/ConcurrencyPolicy;Lio/khrona/core/MisfirePolicy;Ljava/lang/String;Ljava/time/Duration;ZZLjava/time/Instant;)Lio/khrona/core/JobDefinition;
+	public static synthetic fun copy$default (Lio/khrona/core/JobDefinition;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lio/khrona/core/Trigger;Lio/khrona/core/RetryPolicy;Lio/khrona/core/ConcurrencyPolicy;Lio/khrona/core/MisfirePolicy;Ljava/lang/String;Ljava/time/Duration;ZZLjava/time/Instant;ILjava/lang/Object;)Lio/khrona/core/JobDefinition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConcurrencyPolicy ()Lio/khrona/core/ConcurrencyPolicy;
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getHandler ()Lkotlin/jvm/functions/Function3;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLockKey ()Ljava/lang/String;
+	public final fun getMisfirePolicy ()Lio/khrona/core/MisfirePolicy;
+	public final fun getPaused ()Z
+	public final fun getRetryPolicy ()Lio/khrona/core/RetryPolicy;
+	public final fun getTimeout ()Ljava/time/Duration;
+	public final fun getTombstoned ()Z
+	public final fun getTombstonedAt ()Ljava/time/Instant;
+	public final fun getTrigger ()Lio/khrona/core/Trigger;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class io/khrona/core/JobDefinition$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/khrona/core/JobDefinition$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/khrona/core/JobDefinition;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/khrona/core/JobDefinition;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/JobDefinition$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/JobExecution {
+	public static final field Companion Lio/khrona/core/JobExecution$Companion;
+	public fun <init> (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lio/khrona/core/ExecutionStatus;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lio/khrona/core/ExecutionStatus;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/UUID;
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/Object;
+	public final fun component13 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/time/Instant;
+	public final fun component4 ()Ljava/time/Instant;
+	public final fun component5 ()Ljava/time/Instant;
+	public final fun component6 ()Ljava/time/Instant;
+	public final fun component7 ()Lio/khrona/core/ExecutionStatus;
+	public final fun component8 ()I
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lio/khrona/core/ExecutionStatus;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)Lio/khrona/core/JobExecution;
+	public static synthetic fun copy$default (Lio/khrona/core/JobExecution;Ljava/util/UUID;Ljava/lang/String;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Ljava/time/Instant;Lio/khrona/core/ExecutionStatus;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;ILjava/lang/Object;)Lio/khrona/core/JobExecution;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAttempt ()I
+	public final fun getCompletedAt ()Ljava/time/Instant;
+	public final fun getCorrelationId ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/String;
+	public final fun getExpiresAt ()Ljava/time/Instant;
+	public final fun getId ()Ljava/util/UUID;
+	public final fun getJobId ()Ljava/lang/String;
+	public final fun getLockKey ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/Object;
+	public final fun getScheduledAt ()Ljava/time/Instant;
+	public final fun getStartedAt ()Ljava/time/Instant;
+	public final fun getStatus ()Lio/khrona/core/ExecutionStatus;
+	public final fun getWorkerId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class io/khrona/core/JobExecution$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/khrona/core/JobExecution$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/khrona/core/JobExecution;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/khrona/core/JobExecution;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/JobExecution$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/JobExecutionQuery {
+	public static final field Companion Lio/khrona/core/JobExecutionQuery$Companion;
+	public static final field DEFAULT_LIMIT I
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;ILjava/time/Instant;Ljava/time/Instant;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;ILjava/time/Instant;Ljava/time/Instant;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/time/Instant;
+	public final fun component5 ()Ljava/time/Instant;
+	public final fun copy (Ljava/lang/String;Ljava/util/Set;ILjava/time/Instant;Ljava/time/Instant;)Lio/khrona/core/JobExecutionQuery;
+	public static synthetic fun copy$default (Lio/khrona/core/JobExecutionQuery;Ljava/lang/String;Ljava/util/Set;ILjava/time/Instant;Ljava/time/Instant;ILjava/lang/Object;)Lio/khrona/core/JobExecutionQuery;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getJobId ()Ljava/lang/String;
+	public final fun getLimit ()I
+	public final fun getScheduledFrom ()Ljava/time/Instant;
+	public final fun getScheduledUntil ()Ljava/time/Instant;
+	public final fun getStatuses ()Ljava/util/Set;
+	public fun hashCode ()I
+	public final fun matches (Lio/khrona/core/JobExecution;)Z
+	public final fun selectFrom (Ljava/lang/Iterable;)Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/JobExecutionQuery$Companion {
+	public final fun getNEWEST_FIRST_COMPARATOR ()Ljava/util/Comparator;
+}
+
+public final class io/khrona/core/JobOverview {
+	public fun <init> (Lio/khrona/core/JobDefinition;ZZLio/khrona/core/JobProgress;Z)V
+	public synthetic fun <init> (Lio/khrona/core/JobDefinition;ZZLio/khrona/core/JobProgress;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/khrona/core/JobDefinition;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Lio/khrona/core/JobProgress;
+	public final fun component5 ()Z
+	public final fun copy (Lio/khrona/core/JobDefinition;ZZLio/khrona/core/JobProgress;Z)Lio/khrona/core/JobOverview;
+	public static synthetic fun copy$default (Lio/khrona/core/JobOverview;Lio/khrona/core/JobDefinition;ZZLio/khrona/core/JobProgress;ZILjava/lang/Object;)Lio/khrona/core/JobOverview;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHasLocalHandler ()Z
+	public final fun getJob ()Lio/khrona/core/JobDefinition;
+	public final fun getPaused ()Z
+	public final fun getProgress ()Lio/khrona/core/JobProgress;
+	public final fun getTombstoned ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/JobProgress {
+	public fun <init> (Lio/khrona/core/JobExecution;Lio/khrona/core/JobExecution;Ljava/util/List;Ljava/util/Map;)V
+	public final fun component1 ()Lio/khrona/core/JobExecution;
+	public final fun component2 ()Lio/khrona/core/JobExecution;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (Lio/khrona/core/JobExecution;Lio/khrona/core/JobExecution;Ljava/util/List;Ljava/util/Map;)Lio/khrona/core/JobProgress;
+	public static synthetic fun copy$default (Lio/khrona/core/JobProgress;Lio/khrona/core/JobExecution;Lio/khrona/core/JobExecution;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lio/khrona/core/JobProgress;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveExecutions ()Ljava/util/List;
+	public final fun getCountsByStatus ()Ljava/util/Map;
+	public final fun getLatestExecution ()Lio/khrona/core/JobExecution;
+	public final fun getNextPendingExecution ()Lio/khrona/core/JobExecution;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/JobReconciliationEntry {
+	public fun <init> (Ljava/lang/String;Lio/khrona/core/ReconciliationAction;Lio/khrona/core/JobControlResult;JJJZ)V
+	public synthetic fun <init> (Ljava/lang/String;Lio/khrona/core/ReconciliationAction;Lio/khrona/core/JobControlResult;JJJZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lio/khrona/core/ReconciliationAction;
+	public final fun component3 ()Lio/khrona/core/JobControlResult;
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun component7 ()Z
+	public final fun copy (Ljava/lang/String;Lio/khrona/core/ReconciliationAction;Lio/khrona/core/JobControlResult;JJJZ)Lio/khrona/core/JobReconciliationEntry;
+	public static synthetic fun copy$default (Lio/khrona/core/JobReconciliationEntry;Ljava/lang/String;Lio/khrona/core/ReconciliationAction;Lio/khrona/core/JobControlResult;JJJZILjava/lang/Object;)Lio/khrona/core/JobReconciliationEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAction ()Lio/khrona/core/ReconciliationAction;
+	public final fun getActiveExecutionsBefore ()J
+	public final fun getDeadLetterExecutionsBefore ()J
+	public final fun getJobId ()Ljava/lang/String;
+	public final fun getPendingExecutionsBefore ()J
+	public final fun getPurged ()Z
+	public final fun getResult ()Lio/khrona/core/JobControlResult;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/khrona/core/JobStore {
+	public static final field Companion Lio/khrona/core/JobStore$Companion;
+	public fun cancelPendingExecutions (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun cancelPendingExecutions$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun checkHealth (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun claimExecution (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun cleanupCompletedExecutions (Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun cleanupCompletedExecutions$default (Lio/khrona/core/JobStore;Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun completeExecution (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun completeExecution$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun countExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun countExecutions$default (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun deleteJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun heartbeat (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun isLockHeld (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun isLockHeld$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun listEligibleExecutions (Ljava/time/Instant;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listEligibleExecutions$default (Lio/khrona/core/JobStore;Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun listEligibleExecutions$default (Lio/khrona/core/JobStore;Ljava/time/Instant;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun listExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listExecutions$default (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun listJobs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun registerJobDefinition (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun replayDeadLetterExecution$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun supersedeExecutionsByLockKey$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun updateExecutionStatus (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun updateExecutionStatus$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/khrona/core/JobStore$Companion {
+	public final fun mergeRegisteredJobDefinition (Lio/khrona/core/JobDefinition;Lio/khrona/core/JobDefinition;)Lio/khrona/core/JobDefinition;
+}
+
+public final class io/khrona/core/JobStore$DefaultImpls {
+	public static fun cancelPendingExecutions (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun cancelPendingExecutions$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun checkHealth (Lio/khrona/core/JobStore;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun cleanupCompletedExecutions$default (Lio/khrona/core/JobStore;Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun completeExecution (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun completeExecution$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun countExecutions (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun countExecutions$default (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun deleteJob (Lio/khrona/core/JobStore;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun isLockHeld$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun listEligibleExecutions (Lio/khrona/core/JobStore;Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listEligibleExecutions$default (Lio/khrona/core/JobStore;Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun listEligibleExecutions$default (Lio/khrona/core/JobStore;Ljava/time/Instant;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun listExecutions$default (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun registerJobDefinition (Lio/khrona/core/JobStore;Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun replayDeadLetterExecution (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun replayDeadLetterExecution$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun seedInitialExecution (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun supersedeExecutionsByLockKey$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun updateExecutionStatus$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/khrona/core/KhronaConfig {
+	public fun <init> ()V
+	public final fun addObserver (Lio/khrona/core/KhronaObserver;)V
+	public final fun deadLetterSamplingInterval-LRDsOJo (J)V
+	public final fun executionLeaseDuration-LRDsOJo (J)V
+	public final fun getDeadLetterSamplingInterval ()Ljava/time/Duration;
+	public final fun getErrorFormatter ()Lio/khrona/core/ErrorDiagnosticFormatter;
+	public final fun getExecutionLeaseDuration ()Ljava/time/Duration;
+	public final fun getHealthPollFailureThreshold ()I
+	public final fun getHeartbeatInterval ()Ljava/time/Duration;
+	public final fun getJobs ()Ljava/util/List;
+	public final fun getMaxConcurrentExecutions ()I
+	public final fun getMisfireThreshold ()Ljava/time/Duration;
+	public final fun getObserver ()Lio/khrona/core/KhronaObserver;
+	public final fun getPollBatchSize ()I
+	public final fun getPollingInterval ()Ljava/time/Duration;
+	public final fun getRetentionPolicy ()Lio/khrona/core/RetentionPolicy;
+	public final fun getShutdownTimeout ()Ljava/time/Duration;
+	public final fun getStore ()Lio/khrona/core/JobStore;
+	public final fun heartbeatInterval-LRDsOJo (J)V
+	public final fun job (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun misfireThreshold-LRDsOJo (J)V
+	public final fun pollingInterval-LRDsOJo (J)V
+	public final fun retention (Lkotlin/jvm/functions/Function1;)V
+	public final fun setDeadLetterSamplingInterval (Ljava/time/Duration;)V
+	public final fun setErrorFormatter (Lio/khrona/core/ErrorDiagnosticFormatter;)V
+	public final fun setExecutionLeaseDuration (Ljava/time/Duration;)V
+	public final fun setHealthPollFailureThreshold (I)V
+	public final fun setHeartbeatInterval (Ljava/time/Duration;)V
+	public final fun setMaxConcurrentExecutions (I)V
+	public final fun setMisfireThreshold (Ljava/time/Duration;)V
+	public final fun setObserver (Lio/khrona/core/KhronaObserver;)V
+	public final fun setPollBatchSize (I)V
+	public final fun setPollingInterval (Ljava/time/Duration;)V
+	public final fun setShutdownTimeout (Ljava/time/Duration;)V
+	public final fun setStore (Lio/khrona/core/JobStore;)V
+	public final fun shutdownTimeout-LRDsOJo (J)V
+	public final fun validate ()V
+}
+
+public abstract interface class io/khrona/core/KhronaObserver {
+	public static final field Companion Lio/khrona/core/KhronaObserver$Companion;
+	public fun aroundExecution (Lio/khrona/core/ExecutionContext;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun onDeadLetterCountSampled (J)V
+	public fun onDeadLetterReplayed (Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;)V
+	public static synthetic fun onDeadLetterReplayed$default (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
+	public fun onExecutionCompleted (Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;)V
+	public static synthetic fun onExecutionCompleted$default (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;ILjava/lang/Object;)V
+	public fun onExecutionScheduled (Ljava/lang/String;Lio/khrona/core/ScheduleReason;)V
+	public fun onExecutionStarted (Lio/khrona/core/ExecutionContext;Ljava/time/Duration;)V
+	public fun onHeartbeatFailed (Lio/khrona/core/ExecutionContext;Lio/khrona/core/HeartbeatFailureReason;)V
+	public fun onHeartbeatSucceeded (Lio/khrona/core/ExecutionContext;)V
+	public fun onJobTombstoned (Ljava/lang/String;ILjava/lang/String;)V
+	public static synthetic fun onJobTombstoned$default (Lio/khrona/core/KhronaObserver;Ljava/lang/String;ILjava/lang/String;ILjava/lang/Object;)V
+	public fun onLockContention (Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/ConcurrencyPolicy;)V
+	public fun onRetentionCleanup (I)V
+	public fun onRetryScheduled (Lio/khrona/core/ExecutionContext;ILjava/time/Duration;Ljava/lang/String;)V
+	public fun onShutdownCompleted (Ljava/time/Duration;ZI)V
+	public fun onStaleExecutionsRecovered (I)V
+	public fun onStoreOperation (Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;)V
+	public static synthetic fun onStoreOperation$default (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;ILjava/lang/Object;)V
+}
+
+public final class io/khrona/core/KhronaObserver$Companion {
+	public final fun getNO_OP ()Lio/khrona/core/KhronaObserver;
+}
+
+public final class io/khrona/core/KhronaObserver$DefaultImpls {
+	public static fun aroundExecution (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static fun onDeadLetterCountSampled (Lio/khrona/core/KhronaObserver;J)V
+	public static fun onDeadLetterReplayed (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;)V
+	public static synthetic fun onDeadLetterReplayed$default (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/util/UUID;Ljava/util/UUID;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
+	public static fun onExecutionCompleted (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;)V
+	public static synthetic fun onExecutionCompleted$default (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;Lio/khrona/core/ExecutionOutcome;Ljava/time/Duration;Ljava/lang/String;ILjava/lang/Object;)V
+	public static fun onExecutionScheduled (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Lio/khrona/core/ScheduleReason;)V
+	public static fun onExecutionStarted (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;Ljava/time/Duration;)V
+	public static fun onHeartbeatFailed (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;Lio/khrona/core/HeartbeatFailureReason;)V
+	public static fun onHeartbeatSucceeded (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;)V
+	public static fun onJobTombstoned (Lio/khrona/core/KhronaObserver;Ljava/lang/String;ILjava/lang/String;)V
+	public static synthetic fun onJobTombstoned$default (Lio/khrona/core/KhronaObserver;Ljava/lang/String;ILjava/lang/String;ILjava/lang/Object;)V
+	public static fun onLockContention (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/ConcurrencyPolicy;)V
+	public static fun onRetentionCleanup (Lio/khrona/core/KhronaObserver;I)V
+	public static fun onRetryScheduled (Lio/khrona/core/KhronaObserver;Lio/khrona/core/ExecutionContext;ILjava/time/Duration;Ljava/lang/String;)V
+	public static fun onShutdownCompleted (Lio/khrona/core/KhronaObserver;Ljava/time/Duration;ZI)V
+	public static fun onStaleExecutionsRecovered (Lio/khrona/core/KhronaObserver;I)V
+	public static fun onStoreOperation (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;)V
+	public static synthetic fun onStoreOperation$default (Lio/khrona/core/KhronaObserver;Ljava/lang/String;Ljava/time/Duration;ZLjava/lang/String;ILjava/lang/Object;)V
+}
+
+public final class io/khrona/core/MisfirePolicy : java/lang/Enum {
+	public static final field Companion Lio/khrona/core/MisfirePolicy$Companion;
+	public static final field FIRE_NOW Lio/khrona/core/MisfirePolicy;
+	public static final field IGNORE Lio/khrona/core/MisfirePolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/MisfirePolicy;
+	public static fun values ()[Lio/khrona/core/MisfirePolicy;
+}
+
+public final class io/khrona/core/MisfirePolicy$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/ObservabilityKt {
+	public static final fun observedBy (Lio/khrona/core/JobStore;Lio/khrona/core/KhronaObserver;)Lio/khrona/core/JobStore;
+}
+
+public final class io/khrona/core/ObservableJobStore : io/khrona/core/JobStore {
+	public fun <init> (Lio/khrona/core/JobStore;Lio/khrona/core/KhronaObserver;)V
+	public fun cancelPendingExecutions (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun checkHealth (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun claimExecution (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun cleanupCompletedExecutions (Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun completeExecution (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun countExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun deleteJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun heartbeat (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun isLockHeld (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listJobs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun registerJobDefinition (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun updateExecutionStatus (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/khrona/core/OneTimeTrigger : io/khrona/core/Trigger {
+	public static final field Companion Lio/khrona/core/OneTimeTrigger$Companion;
+	public fun <init> (Ljava/time/Instant;)V
+	public final fun component1 ()Ljava/time/Instant;
+	public final fun copy (Ljava/time/Instant;)Lio/khrona/core/OneTimeTrigger;
+	public static synthetic fun copy$default (Lio/khrona/core/OneTimeTrigger;Ljava/time/Instant;ILjava/lang/Object;)Lio/khrona/core/OneTimeTrigger;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExecutionTime ()Ljava/time/Instant;
+	public fun hashCode ()I
+	public fun nextExecutionTime (Ljava/time/Instant;)Ljava/time/Instant;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class io/khrona/core/OneTimeTrigger$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/khrona/core/OneTimeTrigger$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/khrona/core/OneTimeTrigger;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/khrona/core/OneTimeTrigger;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/OneTimeTrigger$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/PayloadCodec {
+	public static final field INSTANCE Lio/khrona/core/PayloadCodec;
+	public final fun decodeFromJsonString (Ljava/lang/String;)Ljava/lang/Object;
+	public final fun encodeToJsonString (Ljava/lang/Object;)Ljava/lang/String;
+	public final fun fromPayload (Ljava/lang/Object;Lkotlinx/serialization/DeserializationStrategy;Lkotlinx/serialization/json/Json;)Ljava/lang/Object;
+	public static synthetic fun fromPayload$default (Lio/khrona/core/PayloadCodec;Ljava/lang/Object;Lkotlinx/serialization/DeserializationStrategy;Lkotlinx/serialization/json/Json;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getDEFAULT_JSON ()Lkotlinx/serialization/json/Json;
+	public final fun normalize (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun toPayload (Ljava/lang/Object;Lkotlinx/serialization/SerializationStrategy;Lkotlinx/serialization/json/Json;)Ljava/lang/Object;
+	public static synthetic fun toPayload$default (Lio/khrona/core/PayloadCodec;Ljava/lang/Object;Lkotlinx/serialization/SerializationStrategy;Lkotlinx/serialization/json/Json;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/khrona/core/ReconciliationAction : java/lang/Enum {
+	public static final field PAUSE Lio/khrona/core/ReconciliationAction;
+	public static final field PURGE_IF_EMPTY Lio/khrona/core/ReconciliationAction;
+	public static final field REPORT_ONLY Lio/khrona/core/ReconciliationAction;
+	public static final field TOMBSTONE Lio/khrona/core/ReconciliationAction;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/ReconciliationAction;
+	public static fun values ()[Lio/khrona/core/ReconciliationAction;
+}
+
+public final class io/khrona/core/ReconciliationResult {
+	public fun <init> (Lio/khrona/core/ReconciliationAction;Ljava/util/List;)V
+	public final fun component1 ()Lio/khrona/core/ReconciliationAction;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Lio/khrona/core/ReconciliationAction;Ljava/util/List;)Lio/khrona/core/ReconciliationResult;
+	public static synthetic fun copy$default (Lio/khrona/core/ReconciliationResult;Lio/khrona/core/ReconciliationAction;Ljava/util/List;ILjava/lang/Object;)Lio/khrona/core/ReconciliationResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAction ()Lio/khrona/core/ReconciliationAction;
+	public final fun getCancelledExecutionIds ()Ljava/util/List;
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getFailedCount ()I
+	public final fun getMatchedCount ()I
+	public final fun getPurgedJobIds ()Ljava/util/List;
+	public final fun getSucceededCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/RetentionPolicy {
+	public fun <init> ()V
+	public final fun cleanupInterval (Ljava/time/Duration;)V
+	public final fun cleanupInterval-LRDsOJo (J)V
+	public final fun getBatchSize ()I
+	public final fun getCleanupInterval-UwyO8pc ()J
+	public final fun getCleanupJitter ()D
+	public final fun getEnabled ()Z
+	public final fun getMaxAge-UwyO8pc ()J
+	public final fun getStatuses ()Ljava/util/Set;
+	public final fun maxAge (Ljava/time/Duration;)V
+	public final fun maxAge-LRDsOJo (J)V
+	public final fun setBatchSize (I)V
+	public final fun setCleanupInterval-LRDsOJo (J)V
+	public final fun setCleanupJitter (D)V
+	public final fun setEnabled (Z)V
+	public final fun setMaxAge-LRDsOJo (J)V
+	public final fun setStatuses (Ljava/util/Set;)V
+}
+
+public final class io/khrona/core/RetryPolicy {
+	public static final field Companion Lio/khrona/core/RetryPolicy$Companion;
+	public fun <init> ()V
+	public fun <init> (ILjava/time/Duration;Ljava/time/Duration;DD)V
+	public synthetic fun <init> (ILjava/time/Duration;Ljava/time/Duration;DDILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun calculateDelay (I)Ljava/time/Duration;
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/time/Duration;
+	public final fun component3 ()Ljava/time/Duration;
+	public final fun component4 ()D
+	public final fun component5 ()D
+	public final fun copy (ILjava/time/Duration;Ljava/time/Duration;DD)Lio/khrona/core/RetryPolicy;
+	public static synthetic fun copy$default (Lio/khrona/core/RetryPolicy;ILjava/time/Duration;Ljava/time/Duration;DDILjava/lang/Object;)Lio/khrona/core/RetryPolicy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFactor ()D
+	public final fun getInitialDelay ()Ljava/time/Duration;
+	public final fun getJitter ()D
+	public final fun getMaxAttempts ()I
+	public final fun getMaxDelay ()Ljava/time/Duration;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class io/khrona/core/RetryPolicy$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lio/khrona/core/RetryPolicy$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lio/khrona/core/RetryPolicy;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lio/khrona/core/RetryPolicy;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/RetryPolicy$Companion {
+	public final fun getDEFAULT ()Lio/khrona/core/RetryPolicy;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/RetryPolicyBuilder {
+	public fun <init> ()V
+	public final fun build ()Lio/khrona/core/RetryPolicy;
+	public final fun getFactor ()D
+	public final fun getInitialDelay ()Ljava/time/Duration;
+	public final fun getJitter ()D
+	public final fun getMaxAttempts ()I
+	public final fun getMaxDelay ()Ljava/time/Duration;
+	public final fun initialDelay (Ljava/time/Duration;)V
+	public final fun initialDelay-LRDsOJo (J)V
+	public final fun maxDelay (Ljava/time/Duration;)V
+	public final fun maxDelay-LRDsOJo (J)V
+	public final fun setFactor (D)V
+	public final fun setInitialDelay (Ljava/time/Duration;)V
+	public final fun setJitter (D)V
+	public final fun setMaxAttempts (I)V
+	public final fun setMaxDelay (Ljava/time/Duration;)V
+}
+
+public final class io/khrona/core/ScheduleReason : java/lang/Enum {
+	public static final field DEAD_LETTER_REPLAY Lio/khrona/core/ScheduleReason;
+	public static final field INITIAL_SEED Lio/khrona/core/ScheduleReason;
+	public static final field MANUAL_TRIGGER Lio/khrona/core/ScheduleReason;
+	public static final field RECURRING_NEXT Lio/khrona/core/ScheduleReason;
+	public static final field RETRY Lio/khrona/core/ScheduleReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lio/khrona/core/ScheduleReason;
+	public static fun values ()[Lio/khrona/core/ScheduleReason;
+}
+
+public final class io/khrona/core/Scheduler {
+	public fun <init> (Lio/khrona/core/KhronaConfig;Lkotlinx/coroutines/CoroutineScope;Ljava/time/Clock;)V
+	public synthetic fun <init> (Lio/khrona/core/KhronaConfig;Lkotlinx/coroutines/CoroutineScope;Ljava/time/Clock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun countDeadLetters (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun countDeadLetters$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun getConfig ()Lio/khrona/core/KhronaConfig;
+	public final fun getDeadLetter (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getJobOverview (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun health (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun listDeadLetters (Ljava/lang/String;ILjava/time/Instant;Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listDeadLetters$default (Lio/khrona/core/Scheduler;Ljava/lang/String;ILjava/time/Instant;Ljava/time/Instant;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun listExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listExecutions$default (Lio/khrona/core/Scheduler;Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun listJobHistory (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listJobHistory$default (Lio/khrona/core/Scheduler;Ljava/lang/String;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun listJobOverviews (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun listUnregisteredJobs (ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun listUnregisteredJobs$default (Lio/khrona/core/Scheduler;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun pauseJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun purgeTombstonedJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun reconcileUnregisteredJobs (Lio/khrona/core/ReconciliationAction;Ljava/util/Set;ZLjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun reconcileUnregisteredJobs$default (Lio/khrona/core/Scheduler;Lio/khrona/core/ReconciliationAction;Ljava/util/Set;ZLjava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun registerJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun replayDeadLetter (Ljava/util/UUID;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun replayDeadLetter$default (Lio/khrona/core/Scheduler;Ljava/util/UUID;Ljava/time/Instant;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun replayDeadLetters (Ljava/lang/String;ILjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun replayDeadLetters$default (Lio/khrona/core/Scheduler;Ljava/lang/String;ILjava/time/Instant;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun restoreJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun resumeJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun start ()V
+	public final fun startJob (Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun startJob$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun stop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun stopExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun stopJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun tombstoneJob (Ljava/lang/String;ZLjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun tombstoneJob$default (Lio/khrona/core/Scheduler;Ljava/lang/String;ZLjava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun trigger (Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun trigger$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class io/khrona/core/SchedulerHealth {
+	public fun <init> (Lio/khrona/core/HealthStatus;Lio/khrona/core/StoreHealth;Ljava/lang/String;ILjava/time/Instant;Ljava/time/Instant;ILjava/lang/String;Z)V
+	public synthetic fun <init> (Lio/khrona/core/HealthStatus;Lio/khrona/core/StoreHealth;Ljava/lang/String;ILjava/time/Instant;Ljava/time/Instant;ILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/khrona/core/HealthStatus;
+	public final fun component2 ()Lio/khrona/core/StoreHealth;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()I
+	public final fun component5 ()Ljava/time/Instant;
+	public final fun component6 ()Ljava/time/Instant;
+	public final fun component7 ()I
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Z
+	public final fun copy (Lio/khrona/core/HealthStatus;Lio/khrona/core/StoreHealth;Ljava/lang/String;ILjava/time/Instant;Ljava/time/Instant;ILjava/lang/String;Z)Lio/khrona/core/SchedulerHealth;
+	public static synthetic fun copy$default (Lio/khrona/core/SchedulerHealth;Lio/khrona/core/HealthStatus;Lio/khrona/core/StoreHealth;Ljava/lang/String;ILjava/time/Instant;Ljava/time/Instant;ILjava/lang/String;ZILjava/lang/Object;)Lio/khrona/core/SchedulerHealth;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveExecutions ()I
+	public final fun getConsecutivePollFailures ()I
+	public final fun getLastPollAt ()Ljava/time/Instant;
+	public final fun getLastPollErrorType ()Ljava/lang/String;
+	public final fun getLastSuccessfulPollAt ()Ljava/time/Instant;
+	public final fun getStatus ()Lio/khrona/core/HealthStatus;
+	public final fun getStopping ()Z
+	public final fun getStoreHealth ()Lio/khrona/core/StoreHealth;
+	public final fun getWorkerId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isHealthy ()Z
+	public final fun isReady ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/ShutdownCheckpointException : java/util/concurrent/CancellationException {
+	public fun <init> (Ljava/util/UUID;Ljava/lang/String;)V
+	public final fun getExecutionId ()Ljava/util/UUID;
+	public final fun getJobId ()Ljava/lang/String;
+}
+
+public final class io/khrona/core/StoreHealth {
+	public fun <init> (Lio/khrona/core/HealthStatus;Ljava/time/Duration;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/khrona/core/HealthStatus;Ljava/time/Duration;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lio/khrona/core/HealthStatus;
+	public final fun component2 ()Ljava/time/Duration;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Lio/khrona/core/HealthStatus;Ljava/time/Duration;Ljava/lang/String;Ljava/lang/String;)Lio/khrona/core/StoreHealth;
+	public static synthetic fun copy$default (Lio/khrona/core/StoreHealth;Lio/khrona/core/HealthStatus;Ljava/time/Duration;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lio/khrona/core/StoreHealth;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getErrorType ()Ljava/lang/String;
+	public final fun getLatency ()Ljava/time/Duration;
+	public final fun getStatus ()Lio/khrona/core/HealthStatus;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class io/khrona/core/Trigger {
+	public static final field Companion Lio/khrona/core/Trigger$Companion;
+	public abstract fun nextExecutionTime (Ljava/time/Instant;)Ljava/time/Instant;
+}
+
+public final class io/khrona/core/Trigger$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class io/khrona/core/UUIDSerializer : kotlinx/serialization/KSerializer {
+	public static final field INSTANCE Lio/khrona/core/UUIDSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/util/UUID;
+	public fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/util/UUID;)V
+}
+
+public final class io/khrona/core/UnregisteredJob {
+	public fun <init> (Lio/khrona/core/JobDefinition;JJJ)V
+	public final fun component1 ()Lio/khrona/core/JobDefinition;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun copy (Lio/khrona/core/JobDefinition;JJJ)Lio/khrona/core/UnregisteredJob;
+	public static synthetic fun copy$default (Lio/khrona/core/UnregisteredJob;Lio/khrona/core/JobDefinition;JJJILjava/lang/Object;)Lio/khrona/core/UnregisteredJob;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveExecutions ()J
+	public final fun getDeadLetterExecutions ()J
+	public final fun getJob ()Lio/khrona/core/JobDefinition;
+	public final fun getJobId ()Ljava/lang/String;
+	public final fun getPaused ()Z
+	public final fun getPendingExecutions ()J
+	public final fun getTombstoned ()Z
+	public final fun getTombstonedAt ()Ljava/time/Instant;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
