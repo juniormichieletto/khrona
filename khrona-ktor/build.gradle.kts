@@ -1,10 +1,15 @@
 plugins {
     `java-library`
+    alias(libs.plugins.kotlin.serialization)
+}
+
+val compatibilityTest: SourceSet by sourceSets.creating {
+    java.srcDir("src/compatibilityTest/kotlin")
 }
 
 dependencies {
     api(project(":khrona-core"))
-    implementation(libs.ktor.server.core)
+    api(libs.ktor.server.core)
     
     testImplementation(project(":khrona-store-memory"))
     testImplementation(libs.ktor.server.test.host)
@@ -13,6 +18,32 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.kotlinx.serialization.json)
     "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+
+    "compatibilityTestImplementation"(project(":khrona-ktor"))
+    "compatibilityTestImplementation"(project(":khrona-store-memory"))
+    "compatibilityTestImplementation"(project(":khrona-store-jdbc"))
+    "compatibilityTestImplementation"(project(":khrona-store-redis"))
+    "compatibilityTestImplementation"(project(":khrona-observability"))
+    "compatibilityTestImplementation"(libs.ktor.server.test.host)
+    "compatibilityTestImplementation"(libs.h2)
+    "compatibilityTestImplementation"(libs.micrometer.core)
+    "compatibilityTestImplementation"(libs.opentelemetry.api)
+    "compatibilityTestImplementation"(libs.opentelemetry.extension.kotlin)
+    "compatibilityTestImplementation"(libs.junit.jupiter)
+    "compatibilityTestRuntimeOnly"(libs.logback.classic)
+    "compatibilityTestRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+}
+
+val compatibilityCheck = tasks.register<Test>("compatibilityTest") {
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    description = "Compiles and runs external-consumer legacy and 1.0 API/SPI compatibility fixtures without internal friend access."
+    testClassesDirs = compatibilityTest.output.classesDirs
+    classpath = compatibilityTest.runtimeClasspath
+    useJUnitPlatform()
+}
+
+tasks.named("check") {
+    dependsOn(compatibilityCheck)
 }
 
 tasks.register<Test>("e2eTest") {

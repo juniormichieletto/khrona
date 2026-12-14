@@ -28,7 +28,7 @@ jobs:
       run: chmod +x gradlew
 
     - name: Run Tests & Coverage Verification
-      run: ./gradlew test jacocoTestReport jacocoRootReport jacocoTestCoverageVerification jacocoRootCoverageVerification --info
+      run: ./gradlew checkKotlinAbi test :khrona-ktor:compatibilityTest jacocoTestReport jacocoRootReport jacocoTestCoverageVerification jacocoRootCoverageVerification --info
 
     - name: Verify Coverage Ratchet & Generate Summary
       if: always()

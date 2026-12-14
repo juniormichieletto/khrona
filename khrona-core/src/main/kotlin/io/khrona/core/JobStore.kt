@@ -5,6 +5,29 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * Storage and distributed-coordination SPI backing [Scheduler].
+ *
+ * ### Ownership & Fencing Contract
+ * - Every claimed execution is owned by an opaque `workerId` token (`<schedulerWorkerId>:<claimId>`)
+ *   for a bounded lease window (`expiresAt = now + leaseDuration`).
+ * - [claimExecution] atomically claims `PENDING` or lease-expired (`expiresAt <= now`) `CLAIMED`/`RUNNING`
+ *   executions only when any persisted [JobDefinition] for `jobId` has `paused == false && tombstoned == false`.
+ * - [heartbeat] atomically extends an active (`CLAIMED`/`RUNNING`) execution **only** while `workerId`
+ *   matches and the lease is strictly unexpired (`expiresAt > now`). Expired leases must never be revived.
+ * - [updateExecutionStatus] and [completeExecution] enforce active ownership matching when `workerId != null`,
+ *   clear claim metadata (`workerId`, `startedAt`, `expiresAt`) when releasing back to `PENDING`, and record
+ *   `completedAt` on terminal transitions.
+ *
+ * ### Payload & Atomicity Contract
+ * - Execution payloads must conform to [PayloadCodec] across all implementations (`MemoryJobStore`,
+ *   `JdbcJobStore`, `RedisJobStore`), failing fast with [IllegalArgumentException] on unsupported values.
+ * - Default interface implementations on [registerJobDefinition], [seedInitialExecution], [completeExecution],
+ *   [replayDeadLetterExecution], [cancelPendingExecutions], [countExecutions], and filtered
+ *   [listEligibleExecutions] are sequential fallbacks for minimal custom/test stores; distributed production
+ *   stores must override them atomically and satisfy `io.khrona.core.testing.JobStoreContract`.
+ * - All methods must rethrow [CancellationException] unmodified.
+ */
 interface JobStore {
     suspend fun saveJob(job: JobDefinition)
 
@@ -24,6 +47,13 @@ interface JobStore {
     suspend fun getJob(jobId: String): JobDefinition?
     suspend fun listJobs(): List<JobDefinition>
 
+    /**
+     * Persists or updates [execution].
+     *
+     * If an execution with [execution.id] already exists in a non-`PENDING` state and
+     * `execution.status == ExecutionStatus.PENDING`, the store must preserve the existing state
+     * without overwriting it. Validates and normalizes `execution.payload` via [PayloadCodec].
+     */
     suspend fun saveExecution(execution: JobExecution)
 
     /**

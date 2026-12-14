@@ -2,7 +2,7 @@ package io.khrona.core
 
 import java.util.concurrent.ConcurrentHashMap
 
-class HandlerRegistry {
+internal class HandlerRegistry {
     private val handlers = ConcurrentHashMap<String, JobHandler>()
 
     fun register(jobId: String, handler: JobHandler) {

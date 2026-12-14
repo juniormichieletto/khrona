@@ -706,18 +706,9 @@ class RedisJobStoreTest : JobStoreContract {
         }
     }
 
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @Test
-    fun `payload decoder covers unquoted literals`() {
-        val payloadClass = Class.forName("io.khrona.store.redis.RedisPayloadJson")
-        val instanceField = payloadClass.getDeclaredField("INSTANCE")
-        instanceField.isAccessible = true
-        val instance = instanceField.get(null)
-        val toAnyMethod = payloadClass.getDeclaredMethod("toAny", kotlinx.serialization.json.JsonElement::class.java)
-        toAnyMethod.isAccessible = true
-
-        val unquoted = kotlinx.serialization.json.JsonUnquotedLiteral("raw_token")
-        assertEquals("raw_token", toAnyMethod.invoke(instance, unquoted))
+    fun `payload decoder round-trips scientific unquoted numbers via PayloadCodec`() = runBlocking {
+        assertEquals("1e500", io.khrona.core.PayloadCodec.decodeFromJsonString("1e500"))
     }
 
     @Test

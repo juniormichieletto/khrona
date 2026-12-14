@@ -1,0 +1,27 @@
+public final class io/khrona/store/memory/MemoryJobStore : io/khrona/core/JobStore {
+	public fun <init> ()V
+	public fun cancelPendingExecutions (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun checkHealth (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun claimExecution (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun cleanupCompletedExecutions (Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun completeExecution (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun countExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun deleteJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun heartbeat (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun isLockHeld (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listJobs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun registerJobDefinition (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun updateExecutionStatus (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+

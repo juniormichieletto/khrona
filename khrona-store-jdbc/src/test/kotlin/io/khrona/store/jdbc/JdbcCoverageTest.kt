@@ -241,25 +241,16 @@ class JdbcCoverageTest : AbstractJdbcJobStoreTest() {
         assertEquals(false, method.invoke(store, "CREATE INDEX idx ON table_name(id)", SQLException(null as String?)))
     }
 
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @Test
-    fun `toAny covers primitive non string fallback and json elements`() {
-        val method = JdbcJobStore::class.java.getDeclaredMethod(
-            "toAny",
-            kotlinx.serialization.json.JsonElement::class.java
+    fun `payload codec integration decodes canonical json values through JdbcJobStore`() = runBlocking {
+        val exec = io.khrona.core.JobExecution(
+            jobId = "codec-jdbc-job",
+            scheduledAt = Instant.EPOCH,
+            payload = mapOf("count" to 42, "items" to listOf(null, "v"))
         )
-        method.isAccessible = true
-        val store = JdbcJobStore(dataSource, H2Dialect())
-
-        val unquoted = kotlinx.serialization.json.JsonUnquotedLiteral("custom_unquoted_literal")
-        val nullElement = kotlinx.serialization.json.JsonNull
-        val jsonArray = kotlinx.serialization.json.JsonArray(listOf(nullElement, kotlinx.serialization.json.JsonPrimitive(42L)))
-        val jsonObject = kotlinx.serialization.json.JsonObject(mapOf("key" to nullElement))
-
-        assertEquals("custom_unquoted_literal", method.invoke(store, unquoted))
-        assertEquals(null, method.invoke(store, nullElement))
-        assertEquals(listOf(null, 42L), method.invoke(store, jsonArray))
-        assertEquals(mapOf("key" to null), method.invoke(store, jsonObject))
+        store.saveExecution(exec)
+        val loaded = store.getExecution(exec.id)
+        assertEquals(mapOf("count" to 42L, "items" to listOf(null, "v")), loaded?.payload)
     }
 
     @Test
