@@ -6,8 +6,9 @@ plugins {
 
 dependencies {
     api(project(":khrona-core"))
-    implementation(libs.lettuce.core)
+    api(libs.lettuce.core)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.slf4j.api)
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)

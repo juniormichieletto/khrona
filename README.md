@@ -353,7 +353,7 @@ Run the E2E suite on demand (requires Docker):
 ./gradlew :khrona-ktor:e2eTest
 ```
 
-See the [1.0 readiness notes](docs/1.0-readiness.md) for the six remaining acceptance areas, the current E2E coverage and its limits, and planned generated-app upgrade, observability, and management scenarios.
+See the [API and compatibility policy](docs/api-and-compatibility.md) for the supported public API, payload rules, and deprecation policy, and the [1.0 readiness notes](docs/1.0-readiness.md) for the six remaining acceptance areas, the current E2E coverage and its limits, and planned generated-app upgrade, observability, and management scenarios.
 
 ## Performance Benchmark Suite
 

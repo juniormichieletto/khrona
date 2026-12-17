@@ -8,8 +8,9 @@ dependencies {
     compileOnly(libs.postgresql)
     compileOnly(libs.mysql)
     compileOnly(libs.oracle)
-    implementation(libs.hikaricp)
-    
+    implementation(libs.slf4j.api)
+
+    testImplementation(libs.hikaricp)
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.slf4j.simple)

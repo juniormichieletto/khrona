@@ -326,9 +326,7 @@ class JdbcJobStore(
             stmt.setTimestamp(4, Timestamp.from(execution.scheduledAt), utcCalendar())
             stmt.setInt(5, execution.attempt)
             
-            val payloadJson = execution.payload?.let { 
-                json.encodeToString(it.toJsonElement("$"))
-            }
+            val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
             stmt.setString(6, payloadJson)
             stmt.setString(7, execution.lockKey)
             stmt.setString(8, execution.correlationId)
@@ -896,51 +894,12 @@ class JdbcJobStore(
         }
     }
 
-    private fun Any?.toJsonElement(path: String): kotlinx.serialization.json.JsonElement {
-        return when (this) {
-            null -> kotlinx.serialization.json.JsonNull
-            is Number -> {
-                if (!this.toDouble().isFinite()) throw IllegalArgumentException("Unsupported numeric value at $path: $this")
-                kotlinx.serialization.json.JsonPrimitive(this)
-            }
-            is Boolean -> kotlinx.serialization.json.JsonPrimitive(this)
-            is String -> kotlinx.serialization.json.JsonPrimitive(this)
-            is Map<*, *> -> {
-                val map = this.map { 
-                    val key = it.key as? String 
-                        ?: throw IllegalArgumentException("Unsupported map key type at $path: ${it.key?.javaClass?.name ?: "null"} (only String keys are supported)")
-                    key to it.value.toJsonElement("$path.$key") 
-                }.toMap()
-                kotlinx.serialization.json.JsonObject(map)
-            }
-            is Iterable<*> -> {
-                val list = this.mapIndexed { index, e -> e.toJsonElement("$path[$index]") }
-                kotlinx.serialization.json.JsonArray(list)
-            }
-            else -> throw IllegalArgumentException("Unsupported payload type at $path: ${this.javaClass.name}")
-        }
-    }
-
-    private fun kotlinx.serialization.json.JsonElement.toAny(): Any? {
-        return when (this) {
-            is kotlinx.serialization.json.JsonNull -> null
-            is kotlinx.serialization.json.JsonPrimitive -> {
-                if (isString) content
-                else if (content == "true" || content == "false") content.toBoolean()
-                else content.toLongOrNull() ?: content.toDoubleOrNull() ?: content
-            }
-            is kotlinx.serialization.json.JsonObject -> mapValues { it.value.toAny() }
-            is kotlinx.serialization.json.JsonArray -> map { it.toAny() }
-        }
-    }
-
     private fun mapExecution(rs: ResultSet): JobExecution {
         val idStr = rs.getString("id")
         val payloadJson = rs.getString("payload_json")
         val payload = payloadJson?.let {
             try {
-                val element = json.parseToJsonElement(it)
-                element.toAny()
+                PayloadCodec.decodeFromJsonString(it)
             } catch (e: Exception) {
                 throw IllegalStateException("Failed to parse payload_json for execution $idStr", e)
             }

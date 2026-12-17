@@ -6,6 +6,7 @@ import io.khrona.core.JobDefinition
 import io.khrona.core.JobExecution
 import io.khrona.core.JobExecutionQuery
 import io.khrona.core.JobStore
+import io.khrona.core.PayloadCodec
 import io.khrona.core.StoreHealth
 import java.time.Duration
 import java.time.Instant
@@ -33,34 +34,41 @@ class MemoryJobStore : JobStore {
 
     override suspend fun listJobs(): List<JobDefinition> = jobs.values.toList()
 
+    private fun normalizeExecution(execution: JobExecution): JobExecution =
+        if (execution.payload == null) execution else execution.copy(payload = PayloadCodec.normalize(execution.payload))
+
     override suspend fun saveExecution(execution: JobExecution) {
-        executions.compute(execution.id) { _, existing ->
-            if (existing != null && execution.status == ExecutionStatus.PENDING && existing.status != ExecutionStatus.PENDING) {
+        val normalized = normalizeExecution(execution)
+        executions.compute(normalized.id) { _, existing ->
+            if (existing != null && normalized.status == ExecutionStatus.PENDING && existing.status != ExecutionStatus.PENDING) {
                 existing
             } else {
-                execution
+                normalized
             }
         }
     }
 
-    override suspend fun seedInitialExecution(execution: JobExecution): Boolean = synchronized(executions) {
-        if (jobs[execution.jobId]?.tombstoned == true) return false
-        if (seededExecutionsByJob[execution.jobId] == execution.id) return false
-        if (executions.containsKey(execution.id)) {
-            seededExecutionsByJob[execution.jobId] = execution.id
-            return false
+    override suspend fun seedInitialExecution(execution: JobExecution): Boolean {
+        val normalized = normalizeExecution(execution)
+        return synchronized(executions) {
+            if (jobs[normalized.jobId]?.tombstoned == true) return false
+            if (seededExecutionsByJob[normalized.jobId] == normalized.id) return false
+            if (executions.containsKey(normalized.id)) {
+                seededExecutionsByJob[normalized.jobId] = normalized.id
+                return false
+            }
+            val hasActiveOrPending = executions.values.any {
+                it.jobId == normalized.jobId && (
+                    it.status == ExecutionStatus.PENDING ||
+                        it.status == ExecutionStatus.CLAIMED ||
+                        it.status == ExecutionStatus.RUNNING
+                    )
+            }
+            if (hasActiveOrPending) return false
+            seededExecutionsByJob[normalized.jobId] = normalized.id
+            executions[normalized.id] = normalized
+            true
         }
-        val hasActiveOrPending = executions.values.any {
-            it.jobId == execution.jobId && (
-                it.status == ExecutionStatus.PENDING ||
-                    it.status == ExecutionStatus.CLAIMED ||
-                    it.status == ExecutionStatus.RUNNING
-                )
-        }
-        if (hasActiveOrPending) return false
-        seededExecutionsByJob[execution.jobId] = execution.id
-        executions[execution.id] = execution
-        return true
     }
 
     override suspend fun updateExecutionStatus(
@@ -76,29 +84,32 @@ class MemoryJobStore : JobStore {
         error: String?,
         workerId: String?,
         nextExecution: JobExecution?
-    ): Boolean = synchronized(executions) {
-        var updated = false
-        executions.computeIfPresent(id) { _, exec ->
-            if (workerId != null) {
-                val isActive = exec.status == ExecutionStatus.CLAIMED || exec.status == ExecutionStatus.RUNNING
-                if (!isActive || exec.workerId != workerId) {
-                    return@computeIfPresent exec
+    ): Boolean {
+        val normalizedNext = nextExecution?.let(::normalizeExecution)
+        return synchronized(executions) {
+            var updated = false
+            executions.computeIfPresent(id) { _, exec ->
+                if (workerId != null) {
+                    val isActive = exec.status == ExecutionStatus.CLAIMED || exec.status == ExecutionStatus.RUNNING
+                    if (!isActive || exec.workerId != workerId) {
+                        return@computeIfPresent exec
+                    }
                 }
+                updated = true
+                exec.copy(
+                    status = status,
+                    error = error,
+                    workerId = if (status == ExecutionStatus.PENDING) null else exec.workerId,
+                    startedAt = if (status == ExecutionStatus.PENDING) null else exec.startedAt,
+                    expiresAt = if (status == ExecutionStatus.PENDING) null else exec.expiresAt,
+                    completedAt = if (status.isTerminal) Instant.now() else exec.completedAt
+                )
             }
-            updated = true
-            exec.copy(
-                status = status,
-                error = error,
-                workerId = if (status == ExecutionStatus.PENDING) null else exec.workerId,
-                startedAt = if (status == ExecutionStatus.PENDING) null else exec.startedAt,
-                expiresAt = if (status == ExecutionStatus.PENDING) null else exec.expiresAt,
-                completedAt = if (status.isTerminal) Instant.now() else exec.completedAt
-            )
+            if (updated && normalizedNext != null && jobs[normalizedNext.jobId]?.tombstoned != true) {
+                executions.putIfAbsent(normalizedNext.id, normalizedNext)
+            }
+            updated
         }
-        if (updated && nextExecution != null && jobs[nextExecution.jobId]?.tombstoned != true) {
-            executions.putIfAbsent(nextExecution.id, nextExecution)
-        }
-        return updated
     }
 
     override suspend fun getExecution(id: UUID): JobExecution? = executions[id]
@@ -242,18 +253,19 @@ class MemoryJobStore : JobStore {
         auditError: String?
     ): Boolean {
         require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        val normalizedReplay = normalizeExecution(replayExecution)
         return synchronized(executions) {
             val existing = executions[deadLetterId] ?: return@synchronized false
             if (existing.status != ExecutionStatus.DEAD_LETTERED) return@synchronized false
-            if (existing.jobId != replayExecution.jobId) return@synchronized false
+            if (existing.jobId != normalizedReplay.jobId) return@synchronized false
             if (jobs[existing.jobId]?.tombstoned == true) return@synchronized false
-            if (executions.containsKey(replayExecution.id)) return@synchronized false
+            if (executions.containsKey(normalizedReplay.id)) return@synchronized false
             executions[deadLetterId] = existing.copy(
                 status = ExecutionStatus.REPLAYED,
                 error = auditError ?: existing.error,
                 completedAt = Instant.now()
             )
-            executions[replayExecution.id] = replayExecution
+            executions[normalizedReplay.id] = normalizedReplay
             true
         }
     }
