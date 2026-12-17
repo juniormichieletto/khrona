@@ -812,5 +812,94 @@ class OpsDlqAndReconciliationTest {
         assertTrue(historyEntry.result.reason!!.contains("retained"))
     }
 
+    @Test
+    fun `concurrent tombstone during completeExecution suppresses follow-up observer notifications`() = runTest {
+        val baseStore = MockJobStore()
+        val tombstoneBeforeComplete = mutableSetOf("race-success", "race-retry", "race-dlq")
+        val racingStore = object : JobStore by baseStore {
+            override suspend fun completeExecution(
+                id: UUID,
+                status: ExecutionStatus,
+                error: String?,
+                workerId: String?,
+                nextExecution: JobExecution?
+            ): Boolean {
+                if (nextExecution != null && tombstoneBeforeComplete.remove(nextExecution.jobId)) {
+                    val existing = baseStore.getJob(nextExecution.jobId)!!
+                    baseStore.saveJob(existing.copy(tombstoned = true, tombstonedAt = Instant.now()))
+                }
+                return baseStore.completeExecution(id, status, error, workerId, nextExecution)
+            }
+        }
+
+        val scheduledEvents = java.util.concurrent.CopyOnWriteArrayList<Pair<String, ScheduleReason>>()
+        val retryEvents = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val observer = object : KhronaObserver {
+            override fun onExecutionScheduled(jobId: String, reason: ScheduleReason) {
+                scheduledEvents.add(jobId to reason)
+            }
+
+            override fun onRetryScheduled(context: ExecutionContext, nextAttempt: Int, delay: Duration, errorType: String) {
+                retryEvents.add(context.jobId)
+            }
+        }
+
+        val clock = Clock.fixed(Instant.parse("2026-06-01T12:00:00Z"), ZoneId.of("UTC"))
+        val config = KhronaConfig().apply {
+            this.store = racingStore
+            this.observer = observer
+            pollingInterval = Duration.ofMillis(20)
+            job("race-success") {
+                every(Duration.ofMinutes(1))
+                execute {}
+            }
+            job("race-retry") {
+                every(Duration.ofMinutes(1))
+                retry {
+                    maxAttempts = 3
+                    initialDelay = Duration.ofSeconds(5)
+                }
+                execute { throw IllegalStateException("retryable boom") }
+            }
+            job("race-dlq") {
+                every(Duration.ofMinutes(1))
+                retry {
+                    maxAttempts = 1
+                }
+                execute { throw IllegalStateException("terminal boom") }
+            }
+        }
+
+        val scheduler = Scheduler(config, backgroundScope, clock)
+        config.jobs.forEach { baseStore.saveJob(it) }
+        val sExec = JobExecution(jobId = "race-success", scheduledAt = Instant.now(clock).minusSeconds(1))
+        val rExec = JobExecution(jobId = "race-retry", scheduledAt = Instant.now(clock).minusSeconds(1))
+        val dExec = JobExecution(jobId = "race-dlq", scheduledAt = Instant.now(clock).minusSeconds(1))
+        listOf(sExec, rExec, dExec).forEach { baseStore.saveExecution(it) }
+
+        scheduler.start()
+        try {
+            advanceTimeBy(200)
+            runCurrent()
+        } finally {
+            scheduler.stop()
+        }
+
+        assertEquals(ExecutionStatus.SUCCESS, baseStore.getExecution(sExec.id)?.status)
+        assertEquals(ExecutionStatus.FAILED, baseStore.getExecution(rExec.id)?.status)
+        assertEquals(ExecutionStatus.DEAD_LETTERED, baseStore.getExecution(dExec.id)?.status)
+        assertEquals(1L, baseStore.countExecutions(JobExecutionQuery(jobId = "race-success")))
+        assertEquals(1L, baseStore.countExecutions(JobExecutionQuery(jobId = "race-retry")))
+        assertEquals(1L, baseStore.countExecutions(JobExecutionQuery(jobId = "race-dlq")))
+        assertTrue(
+            scheduledEvents.none { it.second == ScheduleReason.RECURRING_NEXT || it.second == ScheduleReason.RETRY },
+            "Expected no RECURRING_NEXT/RETRY observer events when store suppressed follow-up due to concurrent tombstone, got: $scheduledEvents"
+        )
+        assertTrue(
+            retryEvents.isEmpty(),
+            "Expected no onRetryScheduled events when store suppressed retry due to concurrent tombstone, got: $retryEvents"
+        )
+    }
+
     private fun tombstonedAtOrNull(value: Instant): Instant = value
 }

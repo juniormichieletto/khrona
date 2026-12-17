@@ -754,7 +754,7 @@ class Scheduler(
                         outcome = ExecutionOutcome.SUCCESS,
                         startedAtNanos = executionStartNanos
                     )
-                    if (nextExecution != null) {
+                    if (nextExecution != null && !isJobTombstoned(jobDef.id, claim.store)) {
                         safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.RECURRING_NEXT) }
                     }
                 } else {
@@ -791,7 +791,7 @@ class Scheduler(
                             nextExecution = scheduledRetry?.second
                         )
                     ) {
-                        if (scheduledRetry != null) {
+                        if (scheduledRetry != null && !isJobTombstoned(jobDef.id, claim.store)) {
                             val (nextDelay, retryExecution) = scheduledRetry
                             log.info("[${execution.jobId}] [$correlationId] Scheduled retry at ${retryExecution.scheduledAt} (attempt $nextAttempt)")
                             safeNotify {
@@ -840,7 +840,7 @@ class Scheduler(
                             startedAtNanos = executionStartNanos,
                             errorType = errorType
                         )
-                        if (nextExecution != null) {
+                        if (nextExecution != null && !isJobTombstoned(jobDef.id, claim.store)) {
                             safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.RECURRING_NEXT) }
                         }
                     } else {

@@ -987,6 +987,37 @@ class RedisJobStoreTest : JobStoreContract {
             )
         )
         assertEquals(ExecutionStatus.DEAD_LETTERED, store1.getExecution(corruptDlq.id)?.status)
+
+        // Corrupt job JSON also fails closed when completeExecution considers follow-up scheduling
+        val corruptActive = JobExecution(
+            jobId = corruptJobId,
+            scheduledAt = Instant.now().minusSeconds(5),
+            status = ExecutionStatus.PENDING
+        )
+        store1.saveExecution(corruptActive)
+        // Temporarily store a valid job definition to claim the execution, then corrupt it before completion
+        store1.saveJob(job(corruptJobId))
+        assertTrue(store1.claimExecution(corruptActive.id, "worker-corrupt", Duration.ofMinutes(1)))
+        RedisClient.create(redisUri()).use { client ->
+            client.connect().use { conn ->
+                conn.sync().hset("$namespace:jobs", corruptJobId, "{corrupt")
+            }
+        }
+        val suppressedNext = JobExecution(
+            jobId = corruptJobId,
+            scheduledAt = Instant.now().plusSeconds(60),
+            status = ExecutionStatus.PENDING
+        )
+        assertTrue(
+            store1.completeExecution(
+                id = corruptActive.id,
+                status = ExecutionStatus.SUCCESS,
+                workerId = "worker-corrupt",
+                nextExecution = suppressedNext
+            )
+        )
+        assertEquals(ExecutionStatus.SUCCESS, store1.getExecution(corruptActive.id)?.status)
+        assertNull(store1.getExecution(suppressedNext.id))
     }
 
     @Test

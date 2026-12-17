@@ -1100,7 +1100,7 @@ class RedisJobStore private constructor(
                 local next_job_json = redis.call('HGET', KEYS[6], ARGV[13])
                 if next_job_json then
                     local ok_next, next_job = pcall(cjson.decode, next_job_json)
-                    if ok_next and type(next_job) == 'table' and next_job['tombstoned'] == true then
+                    if not ok_next or type(next_job) ~= 'table' or next_job['tombstoned'] == true then
                         next_blocked = true
                     end
                 end
