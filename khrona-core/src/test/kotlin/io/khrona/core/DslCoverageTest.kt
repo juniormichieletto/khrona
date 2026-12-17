@@ -275,5 +275,87 @@ class DslCoverageTest {
         assertThrows(kotlinx.coroutines.CancellationException::class.java) {
             kotlinx.coroutines.runBlocking { cancellingHealthStore.checkHealth() }
         }
+
+        // Default replayDeadLetterExecution, cancelPendingExecutions, and deleteJob fallbacks on custom JobStore
+        val replayDelegate = MockJobStore()
+        val replayDefaultStore = object : JobStore by replayDelegate {
+            override suspend fun replayDeadLetterExecution(
+                deadLetterId: UUID,
+                replayExecution: JobExecution,
+                auditError: String?
+            ): Boolean = super.replayDeadLetterExecution(deadLetterId, replayExecution, auditError)
+
+            override suspend fun cancelPendingExecutions(jobId: String, error: String?): List<UUID> =
+                super.cancelPendingExecutions(jobId, error)
+        }
+        val activeJob = JobDefinition(id = "default-ops-job", trigger = IntervalTrigger(Duration.ofMinutes(1)))
+        val tombJob = JobDefinition(id = "default-tomb-job", trigger = IntervalTrigger(Duration.ofMinutes(1)), tombstoned = true)
+        replayDelegate.saveJob(activeJob)
+        replayDelegate.saveJob(tombJob)
+
+        val missingDlqId = UUID.randomUUID()
+        val pendingRow = JobExecution(jobId = activeJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.PENDING, error = "keep-err")
+        val dlqRow = JobExecution(jobId = activeJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.DEAD_LETTERED, error = "orig-err")
+        val dlqRowNullAudit = JobExecution(jobId = activeJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.DEAD_LETTERED, error = "keep-audit")
+        val tombDlqRow = JobExecution(jobId = tombJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.DEAD_LETTERED)
+        listOf(pendingRow, dlqRow, dlqRowNullAudit, tombDlqRow).forEach { replayDelegate.saveExecution(it) }
+
+        assertThrows(IllegalArgumentException::class.java) {
+            kotlinx.coroutines.runBlocking {
+                replayDefaultStore.replayDeadLetterExecution(
+                    dlqRow.id,
+                    JobExecution(jobId = activeJob.id, scheduledAt = Instant.now(), status = ExecutionStatus.RUNNING)
+                )
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertFalse(replayDefaultStore.replayDeadLetterExecution(missingDlqId, JobExecution(jobId = activeJob.id, scheduledAt = Instant.now())))
+        org.junit.jupiter.api.Assertions.assertFalse(replayDefaultStore.replayDeadLetterExecution(pendingRow.id, JobExecution(jobId = activeJob.id, scheduledAt = Instant.now())))
+        org.junit.jupiter.api.Assertions.assertFalse(replayDefaultStore.replayDeadLetterExecution(dlqRow.id, JobExecution(jobId = "other", scheduledAt = Instant.now())))
+        org.junit.jupiter.api.Assertions.assertFalse(replayDefaultStore.replayDeadLetterExecution(tombDlqRow.id, JobExecution(jobId = tombJob.id, scheduledAt = Instant.now())))
+        org.junit.jupiter.api.Assertions.assertFalse(replayDefaultStore.replayDeadLetterExecution(dlqRow.id, JobExecution(id = pendingRow.id, jobId = activeJob.id, scheduledAt = Instant.now())))
+
+        val replayExec1 = JobExecution(jobId = activeJob.id, scheduledAt = Instant.now())
+        assertTrue(replayDefaultStore.replayDeadLetterExecution(dlqRow.id, replayExec1, auditError = "replayed-audit"))
+        assertEquals(ExecutionStatus.REPLAYED, replayDelegate.getExecution(dlqRow.id)?.status)
+        assertEquals("replayed-audit", replayDelegate.getExecution(dlqRow.id)?.error)
+        assertEquals(ExecutionStatus.PENDING, replayDelegate.getExecution(replayExec1.id)?.status)
+
+        val replayExec2 = JobExecution(jobId = activeJob.id, scheduledAt = Instant.now())
+        assertTrue(replayDefaultStore.replayDeadLetterExecution(dlqRowNullAudit.id, replayExec2, auditError = null))
+        assertEquals("keep-audit", replayDelegate.getExecution(dlqRowNullAudit.id)?.error)
+
+        // When updateExecutionStatus returns false in default replay/cancel, neither mutates or includes IDs
+        val rejectingStore = object : JobStore by losingOwnerDelegate {
+            override suspend fun replayDeadLetterExecution(
+                deadLetterId: UUID,
+                replayExecution: JobExecution,
+                auditError: String?
+            ): Boolean = super.replayDeadLetterExecution(deadLetterId, replayExecution, auditError)
+
+            override suspend fun cancelPendingExecutions(jobId: String, error: String?): List<UUID> =
+                super.cancelPendingExecutions(jobId, error)
+        }
+        val rejectDlq = JobExecution(jobId = activeJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.DEAD_LETTERED)
+        val rejectPending = JobExecution(jobId = activeJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.PENDING)
+        losingOwnerDelegate.saveExecution(rejectDlq)
+        losingOwnerDelegate.saveExecution(rejectPending)
+        val skippedReplay = JobExecution(jobId = activeJob.id, scheduledAt = Instant.now())
+        org.junit.jupiter.api.Assertions.assertFalse(rejectingStore.replayDeadLetterExecution(rejectDlq.id, skippedReplay))
+        assertNull(losingOwnerDelegate.getExecution(skippedReplay.id))
+        assertTrue(rejectingStore.cancelPendingExecutions(activeJob.id, error = "stopped").isEmpty())
+
+        // Default cancelPendingExecutions preserves error when null and overwrites when non-null
+        val cancelledDefault = replayDefaultStore.cancelPendingExecutions(activeJob.id, error = null)
+        assertEquals(setOf(pendingRow.id, replayExec1.id, replayExec2.id), cancelledDefault.toSet())
+        assertEquals("keep-err", replayDelegate.getExecution(pendingRow.id)?.error)
+        val extraPending = JobExecution(jobId = activeJob.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.PENDING)
+        replayDelegate.saveExecution(extraPending)
+        assertEquals(listOf(extraPending.id), replayDefaultStore.cancelPendingExecutions(activeJob.id, error = "custom-cancel"))
+        assertEquals("custom-cancel", replayDelegate.getExecution(extraPending.id)?.error)
+
+        // Default deleteJob throws UnsupportedOperationException
+        assertThrows(UnsupportedOperationException::class.java) {
+            kotlinx.coroutines.runBlocking { store.deleteJob("any-job") }
+        }
     }
 }

@@ -396,4 +396,98 @@ class JdbcManagementTest {
             runCatching { txConn.close() }
         }
     }
+
+    @Test
+    fun `concurrent DLQ replay against H2 JdbcJobStore succeeds only once`() = runBlocking {
+        val jobId = "h2-concurrent-replay-${UUID.randomUUID()}"
+        val scheduler1 = Scheduler(
+            KhronaConfig().apply {
+                this.store = this@JdbcManagementTest.store
+                job(jobId) {
+                    once()
+                    execute {}
+                }
+            },
+            CoroutineScope(Dispatchers.Default + SupervisorJob())
+        )
+        val scheduler2 = Scheduler(
+            KhronaConfig().apply {
+                this.store = JdbcJobStore(dataSource)
+                job(jobId) {
+                    once()
+                    execute {}
+                }
+            },
+            CoroutineScope(Dispatchers.Default + SupervisorJob())
+        )
+        store.saveJob(scheduler1.config.jobs.single())
+        val dlq = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(10), status = ExecutionStatus.PENDING)
+        store.saveExecution(dlq)
+        assertTrue(store.updateExecutionStatus(dlq.id, ExecutionStatus.DEAD_LETTERED, error = "Transient boom"))
+
+        val gate = CompletableDeferred<Unit>()
+        val firstAttempt = async(Dispatchers.Default) {
+            gate.await()
+            scheduler1.replayDeadLetter(dlq.id, actor = "op-1", reason = "retry-1")
+        }
+        val secondAttempt = async(Dispatchers.Default) {
+            gate.await()
+            scheduler2.replayDeadLetter(dlq.id, actor = "op-2", reason = "retry-2")
+        }
+        gate.complete(Unit)
+
+        val r1 = firstAttempt.await()
+        val r2 = secondAttempt.await()
+        val results = listOf(r1, r2)
+        assertEquals(1, results.count { it.success })
+        assertEquals(1, results.count { !it.success })
+
+        val winner = results.single { it.success }
+        val replayedPending = store.listExecutions(
+            JobExecutionQuery(jobId = jobId, statuses = setOf(ExecutionStatus.PENDING))
+        )
+        assertEquals(listOf(winner.replayedExecutionId), replayedPending.map { it.id })
+        assertEquals(ExecutionStatus.REPLAYED, store.getExecution(dlq.id)?.status)
+    }
+
+    @Test
+    fun `removed-handler reconciliation and tombstoning enforce execution blocking across H2 schedulers`() = runBlocking {
+        val activeRuns = AtomicInteger(0)
+        val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        val scheduler = Scheduler(
+            KhronaConfig().apply {
+                this.store = this@JdbcManagementTest.store
+                pollingInterval = Duration.ofMillis(40)
+                shutdownTimeout = Duration.ofSeconds(1)
+                job("jdbc-kept-job") {
+                    every(Duration.ofSeconds(10))
+                    execute { activeRuns.incrementAndGet() }
+                }
+            },
+            scope
+        )
+        try {
+            val orphanJob = JobDefinition(
+                id = "jdbc-removed-job-${UUID.randomUUID()}",
+                trigger = io.khrona.core.IntervalTrigger(Duration.ofMinutes(1))
+            )
+            store.saveJob(orphanJob)
+            val orphanPending = JobExecution(jobId = orphanJob.id, scheduledAt = Instant.now().minusSeconds(5))
+            store.saveExecution(orphanPending)
+
+            val unregistered = scheduler.listUnregisteredJobs()
+            assertEquals(listOf(orphanJob.id), unregistered.map { it.jobId })
+
+            val reconciled = scheduler.reconcileUnregisteredJobs(
+                action = io.khrona.core.ReconciliationAction.TOMBSTONE,
+                reason = "removed in release"
+            )
+            assertEquals(listOf(orphanPending.id), reconciled.cancelledExecutionIds)
+            assertTrue(store.getJob(orphanJob.id)!!.tombstoned)
+            assertEquals(ExecutionStatus.CANCELLED, store.getExecution(orphanPending.id)?.status)
+            assertFalse(scheduler.startJob(orphanJob.id).success)
+        } finally {
+            scheduler.stop()
+        }
+    }
 }

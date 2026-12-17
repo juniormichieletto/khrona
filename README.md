@@ -750,14 +750,40 @@ scheduler.resumeJob("daily-report")
 val stoppedJob: JobControlResult = scheduler.stopJob("daily-report")
 val stoppedExec: JobControlResult = scheduler.stopExecution(executionId)
 // Stop is local to this scheduler instance and persists ExecutionStatus.CANCELLED.
+
+// Dead-letter inspection and replay
+val dlqItems: List<JobExecution> = scheduler.listDeadLetters(jobId = "daily-report", limit = 50)
+val dlqCount: Long = scheduler.countDeadLetters("daily-report")
+val replayResult: DeadLetterReplayResult = scheduler.replayDeadLetter(
+    executionId = dlqItems.first().id,
+    actor = "oncall-operator",
+    reason = "Upstream API restored"
+)
+val batchReplay: DeadLetterBatchReplayResult = scheduler.replayDeadLetters(
+    jobId = "daily-report",
+    limit = 25,
+    actor = "oncall-operator",
+    reason = "Batch replay"
+)
+
+// Removed-handler reconciliation & tombstoning
+val unregistered: List<UnregisteredJob> = scheduler.listUnregisteredJobs()
+val reconciliation: ReconciliationResult = scheduler.reconcileUnregisteredJobs(
+    action = ReconciliationAction.TOMBSTONE,
+    jobIds = unregistered.map { it.jobId }.toSet(),
+    reason = "Removed in deploy 2026.11"
+)
 ```
 
-- **Status-derived progress:** `JobOverview.progress` (`JobProgress`) is derived solely from persisted `JobExecution` state (`latestExecution`, `nextPendingExecution`, `activeExecutions`, and `countsByStatus`), plus `paused` and `hasLocalHandler` (whether this scheduler process has a registered handler for the job).
+- **Status-derived progress:** `JobOverview.progress` (`JobProgress`) is derived solely from persisted `JobExecution` state (`latestExecution`, `nextPendingExecution`, `activeExecutions`, and `countsByStatus`), plus `paused`, `tombstoned`, and `hasLocalHandler` (whether this scheduler process has a registered handler for the job).
 - **Persistent pause/resume:** Jobs can also start paused via `paused = true` in the DSL. `pauseJob` and `resumeJob` persist `JobDefinition.paused` in the configured `JobStore`, so all scheduler instances sharing the store observe pause state and skip claiming or misfire-marking paused jobs while retaining pending executions.
 - **Local stop scope:** `stopExecution` and `stopJob` only cancel executions currently active on the calling scheduler instance and persist terminal `ExecutionStatus.CANCELLED` (releasing any held lock). Unknown, terminal, `PENDING`, or remotely owned executions return `JobControlResult(success = false, reason = ...)` without altering remote state; cross-node stop requires a later command-channel design.
+- **Dead-letter inspection & replay (`listDeadLetters`, `countDeadLetters`, `getDeadLetter`, `replayDeadLetter`, `replayDeadLetters`):** Replaying a `DEAD_LETTERED` execution atomically transitions the source execution to terminal `ExecutionStatus.REPLAYED` with an audit suffix in `error` (and emits `KhronaObserver.onDeadLetterReplayed` + `ScheduleReason.DEAD_LETTER_REPLAY`), while persisting a brand-new `PENDING` execution (`attempt = 0`, preserved `payload` and `correlationId`). Duplicate or concurrent replays of the same dead letter are atomically rejected, and replaying is blocked for `tombstoned` jobs (while `paused` jobs queue as `PENDING` until resumed). By default, `REPLAYED` executions remain excluded from automatic retention cleanup unless added explicitly to `RetentionPolicy.statuses`.
+- **Removed-handler reconciliation & tombstoning (`listUnregisteredJobs`, `tombstoneJob`, `restoreJob`, `purgeTombstonedJob`, `reconcileUnregisteredJobs`):** `tombstoneJob` marks `JobDefinition.tombstoned = true`, cancels `PENDING` executions, and blocks future claiming, seeding, manual triggers, retries, recurring follow-ups, and DLQ replays while preserving historical executions (unlike `purgeTombstonedJob` / `ReconciliationAction.PURGE_IF_EMPTY`, which require zero remaining executions). Calling `restoreJob` clears the tombstone and re-seeds if a local handler is registered.
+  - *Heterogeneous cluster note:* `listUnregisteredJobs()` and `reconcileUnregisteredJobs()` only inspect local handler registrations in the calling `Scheduler`. In deployments where specialized worker nodes register disjoint job sets, confirm a job is globally decommissioned (or pass explicit `jobIds`) before tombstoning or purging.
 - **Handler type note:** `JobHandler` is `suspend ExecutionContext.(payload: Any?) -> Unit`. Standard DSL lambdas (`execute { ... }` / `execute { payload -> ... }`) remain source-compatible; callers storing or passing pre-typed `suspend (Any?) -> Unit` function variables should update their parameter/variable type to `JobHandler`.
 
-See `.specs/features/job-management-core-api/` for the specification and design notes.
+See `.specs/features/job-management-core-api/` and `.specs/features/ops-dlq-and-reconciliation/` for specification and design notes.
 
 ## Trigger Formats
 

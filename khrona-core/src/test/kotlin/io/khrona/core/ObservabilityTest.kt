@@ -126,6 +126,8 @@ class ObservabilityTest {
         KhronaObserver.NO_OP.onStaleExecutionsRecovered(2)
         KhronaObserver.NO_OP.onLockContention("job", "lock", ConcurrencyPolicy.FORBID)
         KhronaObserver.NO_OP.onDeadLetterCountSampled(3L)
+        KhronaObserver.NO_OP.onDeadLetterReplayed("job", UUID.randomUUID(), UUID.randomUUID(), "alice", "fixed")
+        KhronaObserver.NO_OP.onJobTombstoned("job", 2, "retired")
         KhronaObserver.NO_OP.onRetentionCleanup(4)
         KhronaObserver.NO_OP.onShutdownCompleted(Duration.ofMillis(10), clean = true, remainingActiveCount = 0)
         KhronaObserver.NO_OP.onStoreOperation("getJob", Duration.ofMillis(2), success = true)
@@ -153,6 +155,15 @@ class ObservabilityTest {
             override fun onStaleExecutionsRecovered(count: Int) = error("boom")
             override fun onLockContention(jobId: String, lockKey: String, policy: ConcurrencyPolicy) = error("boom")
             override fun onDeadLetterCountSampled(count: Long) = error("boom")
+            override fun onDeadLetterReplayed(
+                jobId: String,
+                sourceExecutionId: UUID,
+                replayedExecutionId: UUID,
+                actor: String?,
+                reason: String?
+            ) = error("boom")
+
+            override fun onJobTombstoned(jobId: String, cancelledPendingCount: Int, reason: String?) = error("boom")
             override fun onRetentionCleanup(deletedCount: Int) = error("boom")
             override fun onShutdownCompleted(duration: Duration, clean: Boolean, remainingActiveCount: Int) = error("boom")
             override fun onStoreOperation(operation: String, duration: Duration, success: Boolean, errorType: String?) =
@@ -200,6 +211,20 @@ class ObservabilityTest {
                 recorded.add("dlq:$count")
             }
 
+            override fun onDeadLetterReplayed(
+                jobId: String,
+                sourceExecutionId: UUID,
+                replayedExecutionId: UUID,
+                actor: String?,
+                reason: String?
+            ) {
+                recorded.add("dlq_replay:$jobId:$actor:$reason")
+            }
+
+            override fun onJobTombstoned(jobId: String, cancelledPendingCount: Int, reason: String?) {
+                recorded.add("tombstone:$jobId:$cancelledPendingCount:$reason")
+            }
+
             override fun onRetentionCleanup(deletedCount: Int) {
                 recorded.add("cleanup:$deletedCount")
             }
@@ -223,6 +248,8 @@ class ObservabilityTest {
         composite.onStaleExecutionsRecovered(3)
         composite.onLockContention("j1", "lk", ConcurrencyPolicy.FORBID)
         composite.onDeadLetterCountSampled(7L)
+        composite.onDeadLetterReplayed("j1", ctx.executionId, ctx.executionId, "alice", "fixed")
+        composite.onJobTombstoned("j1", 3, "removed")
         composite.onRetentionCleanup(9)
         composite.onShutdownCompleted(Duration.ofMillis(20), clean = false, remainingActiveCount = 2)
         composite.onStoreOperation("saveJob", Duration.ofMillis(3), success = false, errorType = "SQLException")
@@ -238,6 +265,8 @@ class ObservabilityTest {
                 "stale:3",
                 "lock:lk:FORBID",
                 "dlq:7",
+                "dlq_replay:j1:alice:fixed",
+                "tombstone:j1:3:removed",
                 "cleanup:9",
                 "shutdown:false:2",
                 "store:saveJob:false:SQLException"
@@ -387,10 +416,15 @@ class ObservabilityTest {
         observed.supersedeExecutionsByLockKey("obs-lock")
         observed.resetExpiredExecutions(Instant.now())
         observed.cleanupCompletedExecutions(Instant.now().plusSeconds(60))
+        val dlqExec = JobExecution(jobId = job.id, scheduledAt = Instant.EPOCH, status = ExecutionStatus.DEAD_LETTERED)
+        delegate.saveExecution(dlqExec)
+        assertTrue(observed.replayDeadLetterExecution(dlqExec.id, JobExecution(jobId = job.id, scheduledAt = Instant.now())))
+        assertEquals(1, observed.cancelPendingExecutions(job.id, "cleanup").size)
+        assertTrue(observed.deleteJob(job.id))
         assertEquals(HealthStatus.UP, observed.checkHealth().status)
 
         assertTrue(operations.all { it.second && it.third == null })
-        assertEquals(18, operations.size)
+        assertEquals(21, operations.size)
 
         // Error and CancellationException handling
         val failingStore = object : JobStore by delegate {
@@ -1187,6 +1221,11 @@ class ObservabilityTest {
             override suspend fun getJob(jobId: String): JobDefinition? {
                 if (failSaveJob.get()) throw IllegalStateException("startup outage")
                 return controlledBase.getJob(jobId)
+            }
+
+            override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition {
+                if (failSaveJob.get()) throw IllegalStateException("startup outage")
+                return controlledBase.registerJobDefinition(job)
             }
 
             override suspend fun listEligibleExecutions(

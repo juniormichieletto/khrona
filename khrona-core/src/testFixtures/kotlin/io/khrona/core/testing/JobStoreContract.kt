@@ -2,17 +2,20 @@ package io.khrona.core.testing
 
 import io.khrona.core.ExecutionStatus
 import io.khrona.core.HealthStatus
+import io.khrona.core.IntervalTrigger
 import io.khrona.core.JobDefinition
 import io.khrona.core.JobExecution
 import io.khrona.core.JobExecutionQuery
+import io.khrona.core.JobHandler
 import io.khrona.core.JobStore
-import io.khrona.core.IntervalTrigger
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import java.time.Duration
 import java.time.Instant
@@ -717,5 +720,436 @@ interface JobStoreContract {
                 )
             )
         )
+    }
+
+    @Test
+    fun `claimExecution refuses claiming executions for tombstoned jobs and succeeds after restore`() = runTest {
+        val store = createStore()
+        val jobId = "tombstoned-claim-contract-${UUID.randomUUID()}"
+        val tombstonedAt = Instant.parse("2031-04-01T00:00:00Z")
+        val job = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1)),
+            tombstoned = true,
+            tombstonedAt = tombstonedAt
+        )
+        store.saveJob(job)
+        val persisted = store.getJob(jobId)
+        assertTrue(persisted?.tombstoned == true)
+        assertEquals(tombstonedAt, persisted?.tombstonedAt)
+
+        val pendingExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(10),
+            status = ExecutionStatus.PENDING
+        )
+        store.saveExecution(pendingExec)
+
+        assertFalse(store.claimExecution(pendingExec.id, "worker-1", Duration.ofMinutes(1)))
+        val stillPending = store.getExecution(pendingExec.id)
+        assertEquals(ExecutionStatus.PENDING, stillPending?.status)
+        assertNull(stillPending?.workerId)
+        assertNull(stillPending?.expiresAt)
+
+        store.saveJob(job.copy(tombstoned = false, tombstonedAt = null))
+        assertTrue(store.claimExecution(pendingExec.id, "worker-1", Duration.ofMinutes(1)))
+        assertEquals(ExecutionStatus.CLAIMED, store.getExecution(pendingExec.id)?.status)
+
+        val expiredExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(5),
+            status = ExecutionStatus.PENDING
+        )
+        store.saveExecution(expiredExec)
+        assertTrue(store.claimExecution(expiredExec.id, "worker-1", Duration.ofSeconds(-5)))
+
+        store.saveJob(job.copy(tombstoned = true, tombstonedAt = Instant.now()))
+        assertFalse(store.claimExecution(expiredExec.id, "worker-2", Duration.ofMinutes(1)))
+        assertEquals("worker-1", store.getExecution(expiredExec.id)?.workerId)
+
+        store.saveJob(job.copy(tombstoned = false, tombstonedAt = null))
+        assertTrue(store.claimExecution(expiredExec.id, "worker-2", Duration.ofMinutes(1)))
+        assertEquals("worker-2", store.getExecution(expiredExec.id)?.workerId)
+    }
+
+    @Test
+    fun `replayDeadLetterExecution atomically transitions DEAD_LETTERED to REPLAYED and inserts new PENDING execution`() = runTest {
+        val store = createStore()
+        val runId = UUID.randomUUID()
+        val jobId = "replay-contract-$runId"
+        val job = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1)),
+            lockKey = "lock-$jobId"
+        )
+        store.saveJob(job)
+
+        val dlqExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(60),
+            status = ExecutionStatus.DEAD_LETTERED,
+            attempt = 3,
+            error = "IllegalStateException: initial failure",
+            lockKey = job.lockKey,
+            payload = mapOf("orderId" to "ord-123"),
+            correlationId = "corr-dlq-$runId"
+        )
+        store.saveExecution(dlqExec)
+
+        val nonDlqPending = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(30),
+            status = ExecutionStatus.PENDING
+        )
+        store.saveExecution(nonDlqPending)
+
+        // Reject non-PENDING replayExecution
+        try {
+            store.replayDeadLetterExecution(
+                dlqExec.id,
+                JobExecution(jobId = jobId, scheduledAt = Instant.now(), status = ExecutionStatus.RUNNING)
+            )
+            fail("Expected IllegalArgumentException for non-PENDING replayExecution")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+
+        // Missing source execution -> false
+        assertFalse(
+            store.replayDeadLetterExecution(
+                UUID.randomUUID(),
+                JobExecution(jobId = jobId, scheduledAt = Instant.now())
+            )
+        )
+
+        // Non-DEAD_LETTERED source execution -> false without mutation
+        assertFalse(
+            store.replayDeadLetterExecution(
+                nonDlqPending.id,
+                JobExecution(jobId = jobId, scheduledAt = Instant.now())
+            )
+        )
+        assertEquals(ExecutionStatus.PENDING, store.getExecution(nonDlqPending.id)?.status)
+
+        // Mismatched jobId -> false without mutation
+        val mismatchReplay = JobExecution(jobId = "other-job-$runId", scheduledAt = Instant.now())
+        assertFalse(store.replayDeadLetterExecution(dlqExec.id, mismatchReplay))
+        assertEquals(ExecutionStatus.DEAD_LETTERED, store.getExecution(dlqExec.id)?.status)
+        assertNull(store.getExecution(mismatchReplay.id))
+
+        // Duplicate replayExecution ID -> false without mutation
+        assertFalse(
+            store.replayDeadLetterExecution(
+                dlqExec.id,
+                JobExecution(id = nonDlqPending.id, jobId = jobId, scheduledAt = Instant.now())
+            )
+        )
+        assertEquals(ExecutionStatus.DEAD_LETTERED, store.getExecution(dlqExec.id)?.status)
+
+        // Tombstoned job -> false without mutation
+        store.saveJob(job.copy(tombstoned = true, tombstonedAt = Instant.now()))
+        val blockedReplay = JobExecution(jobId = jobId, scheduledAt = Instant.now())
+        assertFalse(store.replayDeadLetterExecution(dlqExec.id, blockedReplay, auditError = "should-not-apply"))
+        assertEquals(ExecutionStatus.DEAD_LETTERED, store.getExecution(dlqExec.id)?.status)
+        assertNull(store.getExecution(blockedReplay.id))
+        store.saveJob(job.copy(tombstoned = false, tombstonedAt = null))
+
+        // Successful replay
+        val replayExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(1),
+            status = ExecutionStatus.PENDING,
+            attempt = 0,
+            lockKey = job.lockKey,
+            payload = dlqExec.payload,
+            correlationId = dlqExec.correlationId
+        )
+        assertTrue(
+            store.replayDeadLetterExecution(
+                deadLetterId = dlqExec.id,
+                replayExecution = replayExec,
+                auditError = "IllegalStateException: initial failure | [replayed: replayedAs=${replayExec.id}]"
+            )
+        )
+
+        val updatedSource = store.getExecution(dlqExec.id)
+        assertEquals(ExecutionStatus.REPLAYED, updatedSource?.status)
+        assertNotNull(updatedSource?.completedAt)
+        assertEquals(
+            "IllegalStateException: initial failure | [replayed: replayedAs=${replayExec.id}]",
+            updatedSource?.error
+        )
+
+        val persistedReplay = store.getExecution(replayExec.id)
+        assertNotNull(persistedReplay)
+        assertEquals(ExecutionStatus.PENDING, persistedReplay?.status)
+        assertEquals(0, persistedReplay?.attempt)
+        assertEquals("corr-dlq-$runId", persistedReplay?.correlationId)
+        assertTrue(store.listEligibleExecutions(Instant.now().plusSeconds(5), jobIds = setOf(jobId)).any { it.id == replayExec.id })
+
+        // Replaying an already REPLAYED execution returns false without creating another execution
+        val duplicateReplay = JobExecution(jobId = jobId, scheduledAt = Instant.now())
+        assertFalse(store.replayDeadLetterExecution(dlqExec.id, duplicateReplay))
+        assertNull(store.getExecution(duplicateReplay.id))
+
+        // Null auditError preserves existing error
+        val dlqPreserve = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(50),
+            status = ExecutionStatus.PENDING
+        )
+        store.saveExecution(dlqPreserve)
+        assertTrue(store.updateExecutionStatus(dlqPreserve.id, ExecutionStatus.DEAD_LETTERED, error = "preserved-error"))
+        val preserveReplay = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(1))
+        assertTrue(store.replayDeadLetterExecution(dlqPreserve.id, preserveReplay, auditError = null))
+        assertEquals(ExecutionStatus.REPLAYED, store.getExecution(dlqPreserve.id)?.status)
+        assertEquals("preserved-error", store.getExecution(dlqPreserve.id)?.error)
+    }
+
+    @Test
+    fun `cancelPendingExecutions cancels only PENDING executions for target job`() = runTest {
+        val store = createStore()
+        val runId = UUID.randomUUID()
+        val targetJob = "cancel-pending-target-$runId"
+        val otherJob = "cancel-pending-other-$runId"
+        val base = Instant.now().minusSeconds(60)
+
+        val pendingOne = JobExecution(jobId = targetJob, scheduledAt = base, status = ExecutionStatus.PENDING)
+        val pendingTwo = JobExecution(jobId = targetJob, scheduledAt = base.plusSeconds(1), status = ExecutionStatus.PENDING, error = "old-note")
+        val claimedExec = JobExecution(jobId = targetJob, scheduledAt = base.plusSeconds(2), status = ExecutionStatus.PENDING)
+        val runningExec = JobExecution(jobId = targetJob, scheduledAt = base.plusSeconds(3), status = ExecutionStatus.PENDING)
+        val successExec = JobExecution(jobId = targetJob, scheduledAt = base.plusSeconds(4), status = ExecutionStatus.SUCCESS)
+        val dlqExec = JobExecution(jobId = targetJob, scheduledAt = base.plusSeconds(5), status = ExecutionStatus.DEAD_LETTERED)
+        val otherPending = JobExecution(jobId = otherJob, scheduledAt = base.plusSeconds(6), status = ExecutionStatus.PENDING)
+
+        listOf(pendingOne, pendingTwo, claimedExec, runningExec, successExec, dlqExec, otherPending)
+            .forEach { store.saveExecution(it) }
+        assertTrue(store.updateExecutionStatus(otherPending.id, ExecutionStatus.PENDING, error = "keep-other-error"))
+
+        assertTrue(store.claimExecution(claimedExec.id, "worker-a", Duration.ofMinutes(5)))
+        assertTrue(store.claimExecution(runningExec.id, "worker-b", Duration.ofMinutes(5)))
+        assertTrue(store.updateExecutionStatus(runningExec.id, ExecutionStatus.RUNNING, workerId = "worker-b"))
+
+        val cancelledIds = store.cancelPendingExecutions(targetJob, error = "Job tombstoned")
+        assertEquals(setOf(pendingOne.id, pendingTwo.id), cancelledIds.toSet())
+        assertEquals(2, cancelledIds.size)
+
+        listOf(pendingOne.id, pendingTwo.id).forEach { id ->
+            val updated = store.getExecution(id)
+            assertEquals(ExecutionStatus.CANCELLED, updated?.status)
+            assertEquals("Job tombstoned", updated?.error)
+            assertNotNull(updated?.completedAt)
+        }
+
+        assertEquals(ExecutionStatus.CLAIMED, store.getExecution(claimedExec.id)?.status)
+        assertEquals(ExecutionStatus.RUNNING, store.getExecution(runningExec.id)?.status)
+        assertEquals(ExecutionStatus.SUCCESS, store.getExecution(successExec.id)?.status)
+        assertEquals(ExecutionStatus.DEAD_LETTERED, store.getExecution(dlqExec.id)?.status)
+        assertEquals(ExecutionStatus.PENDING, store.getExecution(otherPending.id)?.status)
+
+        assertTrue(store.cancelPendingExecutions(targetJob, error = "again").isEmpty())
+
+        // Null error preserves existing error message
+        val cancelledOther = store.cancelPendingExecutions(otherJob, error = null)
+        assertEquals(listOf(otherPending.id), cancelledOther)
+        val updatedOther = store.getExecution(otherPending.id)
+        assertEquals(ExecutionStatus.CANCELLED, updatedOther?.status)
+        assertEquals("keep-other-error", updatedOther?.error)
+    }
+
+    @Test
+    fun `deleteJob removes job definition and clears initial seed marker`() = runTest {
+        val store = createStore()
+        val jobId = "delete-job-contract-${UUID.randomUUID()}"
+        val job = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1))
+        )
+        store.saveJob(job)
+
+        val seedId = UUID.nameUUIDFromBytes("$jobId:initial".toByteArray())
+        val initialExec = JobExecution(
+            id = seedId,
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(60)
+        )
+        assertTrue(store.seedInitialExecution(initialExec))
+        assertTrue(store.updateExecutionStatus(seedId, ExecutionStatus.SUCCESS))
+        assertEquals(
+            1,
+            store.cleanupCompletedExecutions(
+                before = Instant.now().plusSeconds(60),
+                statuses = setOf(ExecutionStatus.SUCCESS),
+                limit = 100
+            )
+        )
+        assertNull(store.getExecution(seedId))
+        // Seed marker still prevents re-seeding while job remains persisted
+        assertFalse(store.seedInitialExecution(initialExec))
+
+        assertTrue(store.deleteJob(jobId))
+        assertFalse(store.deleteJob(jobId))
+        assertNull(store.getJob(jobId))
+        assertFalse(store.listJobs().any { it.id == jobId })
+
+        store.saveJob(job)
+        assertTrue(store.seedInitialExecution(initialExec))
+    }
+
+    @Test
+    fun `registerJobDefinition atomically preserves persisted paused and tombstoned state while updating definition fields`() = runTest {
+        val store = createStore()
+        val runId = UUID.randomUUID()
+        val jobId = "register-contract-$runId"
+        val initialHandler: JobHandler = {}
+        val updatedHandler: JobHandler = {}
+        val initialJob = JobDefinition(
+            id = jobId,
+            description = "initial",
+            handler = initialHandler,
+            trigger = IntervalTrigger(Duration.ofMinutes(1))
+        )
+
+        val registeredInitial = store.registerJobDefinition(initialJob)
+        assertSame(initialHandler, registeredInitial.handler)
+        assertEquals("initial", store.getJob(jobId)?.description)
+
+        val seedId = UUID.nameUUIDFromBytes("$jobId:initial".toByteArray())
+        val seedExec = JobExecution(
+            id = seedId,
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(60)
+        )
+        assertTrue(store.seedInitialExecution(seedExec))
+        assertTrue(store.updateExecutionStatus(seedId, ExecutionStatus.SUCCESS))
+        assertEquals(
+            1,
+            store.cleanupCompletedExecutions(
+                before = Instant.now().plusSeconds(60),
+                statuses = setOf(ExecutionStatus.SUCCESS),
+                limit = 100
+            )
+        )
+        assertNull(store.getExecution(seedId))
+
+        // Registering while non-paused/non-tombstoned updates description without wiping seed marker
+        val midUpdate = store.registerJobDefinition(
+            initialJob.copy(description = "mid-updated", handler = updatedHandler)
+        )
+        assertEquals("mid-updated", midUpdate.description)
+        assertFalse(midUpdate.paused)
+        assertFalse(midUpdate.tombstoned)
+        assertNull(midUpdate.tombstonedAt)
+        assertFalse(store.seedInitialExecution(seedExec))
+
+        // Persist paused & tombstoned flags, then re-register with reset flags
+        val tombAt = Instant.now().minusSeconds(30)
+        store.saveJob(initialJob.copy(paused = true, tombstoned = true, tombstonedAt = tombAt))
+
+        val updatedIncoming = JobDefinition(
+            id = jobId,
+            description = "updated",
+            handler = updatedHandler,
+            trigger = IntervalTrigger(Duration.ofMinutes(2)),
+            paused = false,
+            tombstoned = false,
+            tombstonedAt = null
+        )
+        val registeredUpdated = store.registerJobDefinition(updatedIncoming)
+        assertSame(updatedHandler, registeredUpdated.handler)
+        assertEquals("updated", registeredUpdated.description)
+        assertTrue(registeredUpdated.paused)
+        assertTrue(registeredUpdated.tombstoned)
+        assertEquals(tombAt, registeredUpdated.tombstonedAt)
+
+        val persisted = store.getJob(jobId)
+        assertNotNull(persisted)
+        assertEquals("updated", persisted?.description)
+        assertTrue(persisted?.paused == true)
+        assertTrue(persisted?.tombstoned == true)
+        assertEquals(tombAt, persisted?.tombstonedAt)
+        assertFalse(store.seedInitialExecution(seedExec))
+
+        // Clearing tombstone preserves the original seed marker (not wiped by registerJobDefinition)
+        store.saveJob(persisted!!.copy(tombstoned = false, tombstonedAt = null))
+        assertFalse(store.seedInitialExecution(seedExec))
+
+        // Incoming tombstoned = true with tombstonedAt on a fresh job persists both
+        val freshTombId = "register-contract-incoming-tomb-$runId"
+        val incomingAt = Instant.now().minusSeconds(15)
+        val incomingTombJob = JobDefinition(
+            id = freshTombId,
+            description = "retired",
+            trigger = IntervalTrigger(Duration.ofMinutes(1)),
+            tombstoned = true,
+            tombstonedAt = incomingAt
+        )
+        val registeredTomb = store.registerJobDefinition(incomingTombJob)
+        assertTrue(registeredTomb.tombstoned)
+        assertEquals(incomingAt, registeredTomb.tombstonedAt)
+        assertTrue(store.getJob(freshTombId)?.tombstoned == true)
+        assertEquals(incomingAt, store.getJob(freshTombId)?.tombstonedAt)
+    }
+
+    @Test
+    fun `completeExecution suppresses nextExecution atomically when job is tombstoned`() = runTest {
+        val store = createStore()
+        val jobId = "complete-tombstone-contract-${UUID.randomUUID()}"
+        val job = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1))
+        )
+        store.saveJob(job)
+
+        val exec = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(10))
+        store.saveExecution(exec)
+        assertTrue(store.claimExecution(exec.id, "worker-1", Duration.ofMinutes(5)))
+
+        store.saveJob(job.copy(tombstoned = true, tombstonedAt = Instant.now()))
+
+        val followUp = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(1))
+        assertTrue(
+            store.completeExecution(
+                id = exec.id,
+                status = ExecutionStatus.SUCCESS,
+                workerId = "worker-1",
+                nextExecution = followUp
+            )
+        )
+
+        val completed = store.getExecution(exec.id)
+        assertEquals(ExecutionStatus.SUCCESS, completed?.status)
+        assertNotNull(completed?.completedAt)
+        assertNull(store.getExecution(followUp.id))
+        assertFalse(
+            store.listEligibleExecutions(Instant.now().plusSeconds(60), jobIds = setOf(jobId))
+                .any { it.id == followUp.id }
+        )
+    }
+
+    @Test
+    fun `seedInitialExecution returns false without persisting or marking seed when job is tombstoned`() = runTest {
+        val store = createStore()
+        val jobId = "seed-tombstone-contract-${UUID.randomUUID()}"
+        val tombJob = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1)),
+            tombstoned = true,
+            tombstonedAt = Instant.now()
+        )
+        store.saveJob(tombJob)
+
+        val seedExec = JobExecution(jobId = jobId, scheduledAt = Instant.now().minusSeconds(5))
+        assertFalse(store.seedInitialExecution(seedExec))
+        assertNull(store.getExecution(seedExec.id))
+
+        store.saveJob(tombJob.copy(tombstoned = false, tombstonedAt = null))
+        assertTrue(store.seedInitialExecution(seedExec))
+        assertEquals(ExecutionStatus.PENDING, store.getExecution(seedExec.id)?.status)
     }
 }

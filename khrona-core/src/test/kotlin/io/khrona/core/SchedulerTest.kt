@@ -216,7 +216,7 @@ class SchedulerTest {
     @Test
     fun `registerJob should propagate store exceptions`() = runTest {
         val store = object : MockJobStore() {
-            override suspend fun saveJob(job: JobDefinition) {
+            override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition {
                 throw RuntimeException("Store failure")
             }
         }

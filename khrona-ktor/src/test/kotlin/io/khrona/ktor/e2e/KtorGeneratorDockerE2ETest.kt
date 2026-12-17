@@ -102,7 +102,9 @@ class KtorGeneratorDockerE2ETest {
                     json["fencingPassed"]?.jsonPrimitive?.boolean == true &&
                     json["cronRegistered"]?.jsonPrimitive?.boolean == true &&
                     json["managementVerified"]?.jsonPrimitive?.boolean == true &&
-                    json["checkpointShutdownVerified"]?.jsonPrimitive?.boolean == true
+                    json["checkpointShutdownVerified"]?.jsonPrimitive?.boolean == true &&
+                    json["dlqReplayVerified"]?.jsonPrimitive?.boolean == true &&
+                    json["reconciliationVerified"]?.jsonPrimitive?.boolean == true
             }
 
             assertEquals("e2e-corr-memory-1", status["lastManualCorrelationId"]?.jsonPrimitive?.content)
@@ -110,6 +112,8 @@ class KtorGeneratorDockerE2ETest {
             assertEquals(true, status["fencingPassed"]?.jsonPrimitive?.boolean)
             assertEquals(true, status["managementVerified"]?.jsonPrimitive?.boolean)
             assertEquals(true, status["checkpointShutdownVerified"]?.jsonPrimitive?.boolean)
+            assertEquals(true, status["dlqReplayVerified"]?.jsonPrimitive?.boolean)
+            assertEquals(true, status["reconciliationVerified"]?.jsonPrimitive?.boolean)
 
             // Verify Micrometer metrics and bounded tag cardinality via /metrics-summary
             val metrics = awaitJson("$baseUrl/metrics-summary") { json ->
@@ -192,7 +196,9 @@ class KtorGeneratorDockerE2ETest {
                                     json["misfireIgnored"]?.jsonPrimitive?.boolean == true &&
                                     json["retentionCleaned"]?.jsonPrimitive?.boolean == true &&
                                     json["fencingVerified"]?.jsonPrimitive?.boolean == true &&
-                                    json["managementVerified"]?.jsonPrimitive?.boolean == true
+                                    json["managementVerified"]?.jsonPrimitive?.boolean == true &&
+                                    json["dlqReplayVerified"]?.jsonPrimitive?.boolean == true &&
+                                    json["reconciliationVerified"]?.jsonPrimitive?.boolean == true
                             }
 
                             assertTrue(status["replaceCancelledFirst"]?.jsonPrimitive?.boolean == true)
@@ -202,6 +208,8 @@ class KtorGeneratorDockerE2ETest {
                             assertTrue(status["retentionCleaned"]?.jsonPrimitive?.boolean == true)
                             assertTrue(status["fencingVerified"]?.jsonPrimitive?.boolean == true)
                             assertTrue(status["managementVerified"]?.jsonPrimitive?.boolean == true)
+                            assertTrue(status["dlqReplayVerified"]?.jsonPrimitive?.boolean == true)
+                            assertTrue(status["reconciliationVerified"]?.jsonPrimitive?.boolean == true)
 
                             // Verify OpenTelemetryKhronaObserver spans, coroutine context propagation, and bounded metrics
                             val otel = awaitJson("$baseUrl/otel-summary") { json ->
@@ -261,7 +269,10 @@ class KtorGeneratorDockerE2ETest {
                                     json["staleRecovered"]?.jsonPrimitive?.boolean == true &&
                                     json["replaceSuperseded"]?.jsonPrimitive?.boolean == true &&
                                     json["retentionCleaned"]?.jsonPrimitive?.boolean == true &&
-                                    json["fencingVerified"]?.jsonPrimitive?.boolean == true
+                                    json["fencingVerified"]?.jsonPrimitive?.boolean == true &&
+                                    json["managementVerified"]?.jsonPrimitive?.boolean == true &&
+                                    json["dlqReplayVerified"]?.jsonPrimitive?.boolean == true &&
+                                    json["reconciliationVerified"]?.jsonPrimitive?.boolean == true
                             }
 
                             assertTrue(status["replaceCancelledFirst"]?.jsonPrimitive?.boolean == true)
@@ -271,6 +282,9 @@ class KtorGeneratorDockerE2ETest {
                             assertTrue(status["replaceSuperseded"]?.jsonPrimitive?.boolean == true)
                             assertTrue(status["retentionCleaned"]?.jsonPrimitive?.boolean == true)
                             assertTrue(status["fencingVerified"]?.jsonPrimitive?.boolean == true)
+                            assertTrue(status["managementVerified"]?.jsonPrimitive?.boolean == true)
+                            assertTrue(status["dlqReplayVerified"]?.jsonPrimitive?.boolean == true)
+                            assertTrue(status["reconciliationVerified"]?.jsonPrimitive?.boolean == true)
 
                             // Verify host-owned /health endpoint backed by scheduler.health() against live Redis
                             val health = awaitHttpJson("$baseUrl/health", expectedStatus = 200) { json ->
@@ -449,9 +463,13 @@ class KtorGeneratorDockerE2ETest {
             val fencingPassed = AtomicBoolean(false)
             val contextVerified = AtomicBoolean(false)
             val managementVerified = AtomicBoolean(false)
+            val dlqReplayVerified = AtomicBoolean(false)
+            val reconciliationVerified = AtomicBoolean(false)
             val checkpointShutdownVerified = AtomicBoolean(false)
             val stopTargetStarted = CompletableDeferred<UUID>()
             val pausedJobRuns = AtomicInteger(0)
+            val dlqReplayShouldFail = AtomicBoolean(true)
+            val dlqReplaySuccesses = AtomicInteger(0)
 
             installKhrona {
                 this.store = store
@@ -557,6 +575,19 @@ class KtorGeneratorDockerE2ETest {
                             kotlinx.coroutines.delay(1_000)
                         }
                     }
+
+                    job("dlq-replay-job") {
+                        at(Instant.now().plus(Duration.ofDays(365)))
+                        retry {
+                            maxAttempts = 1
+                        }
+                        execute {
+                            if (dlqReplayShouldFail.get()) {
+                                throw IllegalStateException("Simulated DLQ replay E2E error")
+                            }
+                            dlqReplaySuccesses.incrementAndGet()
+                        }
+                    }
                 }
 
                 // EC-A3 & EC-A5: Verify heartbeat, status transition fencing, and saveExecution startup race protection directly against the store
@@ -637,6 +668,71 @@ class KtorGeneratorDockerE2ETest {
                                 stoppedExec?.status == ExecutionStatus.CANCELLED &&
                                 history.any { it.id == startedStopId && it.status == ExecutionStatus.CANCELLED } &&
                                 overviews.any { it.job.id == "managed-stop-job" && it.hasLocalHandler }
+                        )
+
+                        // DLQ inspection and replay E2E verification
+                        val dlqTrigger = khronaScheduler.startJob("dlq-replay-job", payload = mapOf("item" to "dlq-1"))
+                        val dlqOrigId = dlqTrigger.affectedExecutionIds.single()
+                        withTimeout(5_000) {
+                            while (khronaScheduler.listDeadLetters("dlq-replay-job").isEmpty()) {
+                                delay(25)
+                            }
+                        }
+                        val deadLetter = khronaScheduler.getDeadLetter(dlqOrigId)
+                        val dlqCountBefore = khronaScheduler.countDeadLetters("dlq-replay-job")
+                        dlqReplayShouldFail.set(false)
+                        val replayRes = khronaScheduler.replayDeadLetter(dlqOrigId, actor = "e2e-admin", reason = "bug fixed")
+                        val replayId = replayRes.replayedExecutionId
+                        val replayedSource = store.getExecution(dlqOrigId)
+                        val dupReplay = khronaScheduler.replayDeadLetter(dlqOrigId)
+                        withTimeout(5_000) {
+                            while (dlqReplaySuccesses.get() < 1 || store.getExecution(replayId!!)?.status != ExecutionStatus.SUCCESS) {
+                                delay(25)
+                            }
+                        }
+                        val dlqCountAfter = khronaScheduler.countDeadLetters("dlq-replay-job")
+                        dlqReplayVerified.set(
+                            dlqTrigger.success &&
+                                deadLetter?.status == ExecutionStatus.DEAD_LETTERED &&
+                                dlqCountBefore == 1L &&
+                                replayRes.success &&
+                                replayId != null &&
+                                replayId != dlqOrigId &&
+                                replayedSource?.status == ExecutionStatus.REPLAYED &&
+                                replayedSource.error?.contains("replayedAs=${'$'}replayId") == true &&
+                                !dupReplay.success &&
+                                dlqCountAfter == 0L &&
+                                dlqReplaySuccesses.get() == 1
+                        )
+
+                        // Removed-handler detection & tombstoning reconciliation E2E verification
+                        val removedJob = JobDefinition(
+                            id = "removed-legacy-job",
+                            trigger = IntervalTrigger(Duration.ofMinutes(5))
+                        )
+                        store.saveJob(removedJob)
+                        val orphanPending = JobExecution(
+                            jobId = "removed-legacy-job",
+                            scheduledAt = Instant.now().plusSeconds(600),
+                            status = ExecutionStatus.PENDING
+                        )
+                        store.saveExecution(orphanPending)
+                        val unregBefore = khronaScheduler.listUnregisteredJobs()
+                        val reconcileRes = khronaScheduler.reconcileUnregisteredJobs(
+                            action = ReconciliationAction.TOMBSTONE,
+                            jobIds = setOf("removed-legacy-job"),
+                            reason = "removed in e2e"
+                        )
+                        val cancelledOrphan = store.getExecution(orphanPending.id)
+                        val blockedStart = khronaScheduler.startJob("removed-legacy-job")
+                        val overviewAfterTomb = khronaScheduler.getJobOverview("removed-legacy-job")
+                        reconciliationVerified.set(
+                            unregBefore.any { it.jobId == "removed-legacy-job" && it.pendingExecutions == 1L } &&
+                                reconcileRes.matchedCount == 1 &&
+                                reconcileRes.cancelledExecutionIds == listOf(orphanPending.id) &&
+                                cancelledOrphan?.status == ExecutionStatus.CANCELLED &&
+                                !blockedStart.success &&
+                                overviewAfterTomb?.tombstoned == true
                         )
                     }
                 }
@@ -720,7 +816,9 @@ class KtorGeneratorDockerE2ETest {
                         "fencingPassed": ${'$'}{fencingPassed.get()},
                         "cronRegistered": ${'$'}cronRegistered,
                         "managementVerified": ${'$'}{managementVerified.get() && contextVerified.get()},
-                        "checkpointShutdownVerified": ${'$'}{checkpointShutdownVerified.get()}
+                        "checkpointShutdownVerified": ${'$'}{checkpointShutdownVerified.get()},
+                        "dlqReplayVerified": ${'$'}{dlqReplayVerified.get()},
+                        "reconciliationVerified": ${'$'}{reconciliationVerified.get()}
                     }""${'"'}.trimIndent()
                     call.respondText(body, ContentType.Application.Json)
                 }
@@ -805,8 +903,12 @@ class KtorGeneratorDockerE2ETest {
             val retentionCleaned = AtomicBoolean(false)
             val fencingVerified = AtomicBoolean(false)
             val managementVerified = AtomicBoolean(false)
+            val dlqReplayVerified = AtomicBoolean(false)
+            val reconciliationVerified = AtomicBoolean(false)
             val pgPausedRuns = AtomicInteger(0)
             val pgStopStarted = CompletableDeferred<UUID>()
+            val pgDlqShouldFail = AtomicBoolean(true)
+            val pgDlqSuccesses = AtomicInteger(0)
             val staleMisfire = JobExecution(
                 jobId = "jdbc-misfire-ignore",
                 scheduledAt = Instant.now().minusSeconds(30)
@@ -894,6 +996,19 @@ class KtorGeneratorDockerE2ETest {
                             awaitCancellation()
                         }
                     }
+
+                    job("jdbc-dlq-replay") {
+                        at(Instant.now().plus(Duration.ofDays(365)))
+                        retry {
+                            maxAttempts = 1
+                        }
+                        execute {
+                            if (pgDlqShouldFail.get()) {
+                                throw IllegalStateException("Simulated PostgreSQL DLQ error")
+                            }
+                            pgDlqSuccesses.incrementAndGet()
+                        }
+                    }
                 }
 
                 // Enqueue a stale execution for misfire IGNORE verification
@@ -977,6 +1092,64 @@ class KtorGeneratorDockerE2ETest {
                                 stopRes.success && cancelledRows.any { it.id == stopExecId && it.completedAt != null } &&
                                 overviewAfterStop?.progress?.countsByStatus?.get(ExecutionStatus.CANCELLED) == 1
                         )
+
+                        // PostgreSQL DLQ replay verification
+                        val pgDlqTrigger = khronaScheduler.startJob("jdbc-dlq-replay", payload = mapOf("pg" to "dlq"))
+                        val pgDlqOrigId = pgDlqTrigger.affectedExecutionIds.single()
+                        withTimeout(5_000) {
+                            while (khronaScheduler.listDeadLetters("jdbc-dlq-replay").isEmpty()) {
+                                delay(25)
+                            }
+                        }
+                        pgDlqShouldFail.set(false)
+                        val pgReplayRes = khronaScheduler.replayDeadLetter(pgDlqOrigId, actor = "pg-operator", reason = "pg bug fixed")
+                        val pgReplayId = pgReplayRes.replayedExecutionId
+                        val pgSourceAfter = store.getExecution(pgDlqOrigId)
+                        val pgDupReplay = khronaScheduler.replayDeadLetter(pgDlqOrigId)
+                        withTimeout(5_000) {
+                            while (pgDlqSuccesses.get() < 1 || store.getExecution(pgReplayId!!)?.status != ExecutionStatus.SUCCESS) {
+                                delay(25)
+                            }
+                        }
+                        dlqReplayVerified.set(
+                            pgDlqTrigger.success &&
+                                pgReplayRes.success &&
+                                pgReplayId != null &&
+                                pgReplayId != pgDlqOrigId &&
+                                pgSourceAfter?.status == ExecutionStatus.REPLAYED &&
+                                pgSourceAfter.error?.contains("replayedAs=${'$'}pgReplayId") == true &&
+                                !pgDupReplay.success &&
+                                khronaScheduler.countDeadLetters("jdbc-dlq-replay") == 0L &&
+                                pgDlqSuccesses.get() == 1
+                        )
+
+                        // PostgreSQL removed-handler tombstoning reconciliation
+                        val pgRemovedJob = JobDefinition(
+                            id = "jdbc-removed-legacy",
+                            trigger = IntervalTrigger(Duration.ofMinutes(5))
+                        )
+                        store.saveJob(pgRemovedJob)
+                        val pgOrphanPending = JobExecution(
+                            jobId = "jdbc-removed-legacy",
+                            scheduledAt = Instant.now().plusSeconds(600),
+                            status = ExecutionStatus.PENDING
+                        )
+                        store.saveExecution(pgOrphanPending)
+                        val pgUnreg = khronaScheduler.listUnregisteredJobs()
+                        val pgRec = khronaScheduler.reconcileUnregisteredJobs(
+                            action = ReconciliationAction.TOMBSTONE,
+                            jobIds = setOf("jdbc-removed-legacy"),
+                            reason = "retired in pg e2e"
+                        )
+                        val pgOrphanCancelled = store.getExecution(pgOrphanPending.id)
+                        val pgBlocked = khronaScheduler.startJob("jdbc-removed-legacy")
+                        reconciliationVerified.set(
+                            pgUnreg.any { it.jobId == "jdbc-removed-legacy" && it.pendingExecutions == 1L } &&
+                                pgRec.cancelledExecutionIds == listOf(pgOrphanPending.id) &&
+                                pgOrphanCancelled?.status == ExecutionStatus.CANCELLED &&
+                                !pgBlocked.success &&
+                                khronaScheduler.getJobOverview("jdbc-removed-legacy")?.tombstoned == true
+                        )
                     }
                 }
             }
@@ -1035,7 +1208,9 @@ class KtorGeneratorDockerE2ETest {
                         "misfireIgnored": ${'$'}isMisfireIgnored,
                         "retentionCleaned": ${'$'}{retentionCleaned.get()},
                         "fencingVerified": ${'$'}{fencingVerified.get()},
-                        "managementVerified": ${'$'}{managementVerified.get()}
+                        "managementVerified": ${'$'}{managementVerified.get()},
+                        "dlqReplayVerified": ${'$'}{dlqReplayVerified.get()},
+                        "reconciliationVerified": ${'$'}{reconciliationVerified.get()}
                     }""${'"'}.trimIndent()
                     call.respondText(body, ContentType.Application.Json)
                 }
@@ -1089,8 +1264,12 @@ class KtorGeneratorDockerE2ETest {
             val retentionCleaned = AtomicBoolean(false)
             val fencingVerified = AtomicBoolean(false)
             val managementVerified = AtomicBoolean(false)
-            val pgPausedRuns = AtomicInteger(0)
-            val pgStopStarted = CompletableDeferred<UUID>()
+            val dlqReplayVerified = AtomicBoolean(false)
+            val reconciliationVerified = AtomicBoolean(false)
+            val redisPausedRuns = AtomicInteger(0)
+            val redisStopStarted = CompletableDeferred<UUID>()
+            val redisDlqShouldFail = AtomicBoolean(true)
+            val redisDlqSuccesses = AtomicInteger(0)
 
             installKhrona {
                 this.store = store
@@ -1132,6 +1311,35 @@ class KtorGeneratorDockerE2ETest {
                                 delay(100)
                                 replaceCompletedSecond.set(true)
                             }
+                        }
+                    }
+
+                    job("redis-managed-pause") {
+                        at(Instant.now().plus(Duration.ofDays(365)))
+                        paused = true
+                        execute {
+                            redisPausedRuns.incrementAndGet()
+                        }
+                    }
+
+                    job("redis-managed-stop") {
+                        at(Instant.now().plus(Duration.ofDays(365)))
+                        execute {
+                            redisStopStarted.complete(executionId)
+                            awaitCancellation()
+                        }
+                    }
+
+                    job("redis-dlq-replay") {
+                        at(Instant.now().plus(Duration.ofDays(365)))
+                        retry {
+                            maxAttempts = 1
+                        }
+                        execute {
+                            if (redisDlqShouldFail.get()) {
+                                throw IllegalStateException("Simulated Redis DLQ error")
+                            }
+                            redisDlqSuccesses.incrementAndGet()
                         }
                     }
                 }
@@ -1192,6 +1400,91 @@ class KtorGeneratorDockerE2ETest {
                         khronaScheduler.trigger("redis-replace")
                         delay(400)
                         khronaScheduler.trigger("redis-replace")
+
+                        // Verify Redis pause/resume, queries, and CANCELLED local stop
+                        val queuedPaused = khronaScheduler.startJob("redis-managed-pause")
+                        val overviewWhilePaused = khronaScheduler.getJobOverview("redis-managed-pause")
+                        delay(250)
+                        val stayedPaused = redisPausedRuns.get() == 0 && overviewWhilePaused?.paused == true
+                        khronaScheduler.resumeJob("redis-managed-pause")
+                        withTimeout(5_000) {
+                            while (redisPausedRuns.get() < 1) {
+                                delay(25)
+                            }
+                        }
+                        val stopExecId = khronaScheduler.startJob("redis-managed-stop").affectedExecutionIds.single()
+                        withTimeout(5_000) { redisStopStarted.await() }
+                        val stopRes = khronaScheduler.stopExecution(stopExecId)
+                        val cancelledRows = khronaScheduler.listExecutions(
+                            JobExecutionQuery(
+                                jobId = "redis-managed-stop",
+                                statuses = setOf(ExecutionStatus.CANCELLED)
+                            )
+                        )
+                        val overviewAfterStop = khronaScheduler.getJobOverview("redis-managed-stop")
+                        managementVerified.set(
+                            queuedPaused.success && stayedPaused && redisPausedRuns.get() == 1 &&
+                                stopRes.success && cancelledRows.any { it.id == stopExecId && it.completedAt != null } &&
+                                overviewAfterStop?.progress?.countsByStatus?.get(ExecutionStatus.CANCELLED) == 1
+                        )
+
+                        // Verify Redis DLQ replay
+                        val redisDlqTrigger = khronaScheduler.startJob("redis-dlq-replay", payload = mapOf("redis" to "dlq"))
+                        val redisDlqOrigId = redisDlqTrigger.affectedExecutionIds.single()
+                        withTimeout(5_000) {
+                            while (khronaScheduler.listDeadLetters("redis-dlq-replay").isEmpty()) {
+                                delay(25)
+                            }
+                        }
+                        redisDlqShouldFail.set(false)
+                        val redisReplayRes = khronaScheduler.replayDeadLetter(redisDlqOrigId, actor = "redis-operator", reason = "redis bug fixed")
+                        val redisReplayId = redisReplayRes.replayedExecutionId
+                        val redisSourceAfter = store.getExecution(redisDlqOrigId)
+                        val redisDupReplay = khronaScheduler.replayDeadLetter(redisDlqOrigId)
+                        withTimeout(5_000) {
+                            while (redisDlqSuccesses.get() < 1 || store.getExecution(redisReplayId!!)?.status != ExecutionStatus.SUCCESS) {
+                                delay(25)
+                            }
+                        }
+                        dlqReplayVerified.set(
+                            redisDlqTrigger.success &&
+                                redisReplayRes.success &&
+                                redisReplayId != null &&
+                                redisReplayId != redisDlqOrigId &&
+                                redisSourceAfter?.status == ExecutionStatus.REPLAYED &&
+                                redisSourceAfter.error?.contains("replayedAs=${'$'}redisReplayId") == true &&
+                                !redisDupReplay.success &&
+                                khronaScheduler.countDeadLetters("redis-dlq-replay") == 0L &&
+                                redisDlqSuccesses.get() == 1
+                        )
+
+                        // Verify Redis removed-handler tombstoning reconciliation
+                        val redisRemovedJob = JobDefinition(
+                            id = "redis-removed-legacy",
+                            trigger = IntervalTrigger(Duration.ofMinutes(5))
+                        )
+                        store.saveJob(redisRemovedJob)
+                        val redisOrphanPending = JobExecution(
+                            jobId = "redis-removed-legacy",
+                            scheduledAt = Instant.now().plusSeconds(600),
+                            status = ExecutionStatus.PENDING
+                        )
+                        store.saveExecution(redisOrphanPending)
+                        val redisUnreg = khronaScheduler.listUnregisteredJobs()
+                        val redisRec = khronaScheduler.reconcileUnregisteredJobs(
+                            action = ReconciliationAction.TOMBSTONE,
+                            jobIds = setOf("redis-removed-legacy"),
+                            reason = "retired in redis e2e"
+                        )
+                        val redisOrphanCancelled = store.getExecution(redisOrphanPending.id)
+                        val redisBlocked = khronaScheduler.startJob("redis-removed-legacy")
+                        reconciliationVerified.set(
+                            redisUnreg.any { it.jobId == "redis-removed-legacy" && it.pendingExecutions == 1L } &&
+                                redisRec.cancelledExecutionIds == listOf(redisOrphanPending.id) &&
+                                redisOrphanCancelled?.status == ExecutionStatus.CANCELLED &&
+                                !redisBlocked.success &&
+                                khronaScheduler.getJobOverview("redis-removed-legacy")?.tombstoned == true
+                        )
                     }
                 }
             }
@@ -1219,7 +1512,9 @@ class KtorGeneratorDockerE2ETest {
                         "replaceSuperseded": ${'$'}{replaceSuperseded.get()},
                         "retentionCleaned": ${'$'}{retentionCleaned.get()},
                         "fencingVerified": ${'$'}{fencingVerified.get()},
-                        "managementVerified": ${'$'}{managementVerified.get()}
+                        "managementVerified": ${'$'}{managementVerified.get()},
+                        "dlqReplayVerified": ${'$'}{dlqReplayVerified.get()},
+                        "reconciliationVerified": ${'$'}{reconciliationVerified.get()}
                     }""${'"'}.trimIndent()
                     call.respondText(body, ContentType.Application.Json)
                 }

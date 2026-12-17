@@ -56,7 +56,8 @@ data class JobOverview(
     val job: JobDefinition,
     val paused: Boolean,
     val hasLocalHandler: Boolean,
-    val progress: JobProgress
+    val progress: JobProgress,
+    val tombstoned: Boolean = job.tombstoned
 )
 
 data class JobControlResult(
@@ -64,6 +65,105 @@ data class JobControlResult(
     val affectedExecutionIds: List<UUID> = emptyList(),
     val reason: String? = null
 )
+
+data class DeadLetterReplayResult(
+    val success: Boolean,
+    val sourceExecutionId: UUID,
+    val replayedExecutionId: UUID? = null,
+    val jobId: String? = null,
+    val correlationId: String? = null,
+    val replayedAt: Instant? = null,
+    val actor: String? = null,
+    val auditReason: String? = null,
+    val reason: String? = null
+)
+
+data class DeadLetterBatchReplayResult(
+    val results: List<DeadLetterReplayResult>
+) {
+    val replayedCount: Int
+        get() = results.count { it.success }
+
+    val failedCount: Int
+        get() = results.count { !it.success }
+
+    val replayedExecutionIds: List<UUID>
+        get() = results.mapNotNull { it.replayedExecutionId }
+}
+
+enum class ReconciliationAction {
+    REPORT_ONLY,
+    PAUSE,
+    TOMBSTONE,
+    PURGE_IF_EMPTY
+}
+
+data class UnregisteredJob(
+    val job: JobDefinition,
+    val pendingExecutions: Long,
+    val activeExecutions: Long,
+    val deadLetterExecutions: Long
+) {
+    val jobId: String
+        get() = job.id
+
+    val paused: Boolean
+        get() = job.paused
+
+    val tombstoned: Boolean
+        get() = job.tombstoned
+
+    val tombstonedAt: Instant?
+        get() = job.tombstonedAt
+}
+
+data class JobReconciliationEntry(
+    val jobId: String,
+    val action: ReconciliationAction,
+    val result: JobControlResult,
+    val pendingExecutionsBefore: Long,
+    val activeExecutionsBefore: Long,
+    val deadLetterExecutionsBefore: Long,
+    val purged: Boolean = false
+)
+
+data class ReconciliationResult(
+    val action: ReconciliationAction,
+    val entries: List<JobReconciliationEntry>
+) {
+    val matchedCount: Int
+        get() = entries.size
+
+    val succeededCount: Int
+        get() = entries.count { it.result.success }
+
+    val failedCount: Int
+        get() = entries.count { !it.result.success }
+
+    val cancelledExecutionIds: List<UUID>
+        get() = entries.flatMap { it.result.affectedExecutionIds }
+
+    val purgedJobIds: List<String>
+        get() = entries.filter { it.purged }.map { it.jobId }
+}
+
+internal fun formatDeadLetterReplayAuditError(
+    originalError: String?,
+    replayedExecutionId: UUID,
+    replayedAt: Instant,
+    actor: String?,
+    reason: String?
+): String {
+    val metadata = buildList {
+        add("replayedAs=$replayedExecutionId")
+        add("replayedAt=$replayedAt")
+        actor?.trim()?.takeIf { it.isNotEmpty() }?.let { add("actor=$it") }
+        reason?.trim()?.takeIf { it.isNotEmpty() }?.let { add("reason=$it") }
+    }.joinToString(", ")
+    val suffix = "[replayed: $metadata]"
+    val trimmedOriginal = originalError?.trim()?.takeIf { it.isNotEmpty() }
+    return if (trimmedOriginal != null) "$trimmedOriginal | $suffix" else suffix
+}
 
 class ShutdownCheckpointException(
     val executionId: UUID,

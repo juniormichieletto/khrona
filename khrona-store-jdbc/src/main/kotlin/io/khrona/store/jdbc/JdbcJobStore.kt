@@ -192,6 +192,22 @@ class JdbcJobStore(
         }
     }
 
+    override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition = inJdbcContext {
+        val dialect = getDialect()
+        inTransaction { conn ->
+            val existingJson = selectJobDefinitionJsonForUpdate(conn, job.id)
+            val existingJob = existingJson?.let { json.decodeFromString<JobDefinition>(it) }
+            val existingSeededId = existingJson?.let { extractSeededExecutionId(it) }
+            val effective = JobStore.mergeRegisteredJobDefinition(existingJob, job)
+            conn.prepareStatementWithTimeout(dialect.upsertJobSql()).use { stmt ->
+                stmt.setString(1, job.id)
+                stmt.setString(2, encodeJobDefinitionJson(effective, existingSeededId))
+                stmt.executeUpdate()
+            }
+            effective
+        }
+    }
+
     override suspend fun getJob(jobId: String): JobDefinition? = inJdbcContext {
         dataSource.connection.use { conn ->
             val sql = "SELECT definition_json FROM khrona_jobs WHERE id = ?"
@@ -230,13 +246,9 @@ class JdbcJobStore(
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean = inJdbcContext {
         val dialect = getDialect()
         inTransaction { conn ->
-            var jobDefinitionJson: String? = null
-            conn.prepareStatementWithTimeout("SELECT definition_json FROM khrona_jobs WHERE id = ? FOR UPDATE").use { lockStmt ->
-                lockStmt.setString(1, execution.jobId)
-                val rs = lockStmt.executeQuery()
-                if (rs.next()) {
-                    jobDefinitionJson = rs.getString("definition_json")
-                }
+            val jobDefinitionJson = selectJobDefinitionJsonForUpdate(conn, execution.jobId)
+            if (jobDefinitionJson != null && isTombstonedJson(jobDefinitionJson)) {
+                return@inTransaction false
             }
             val existingSeededId = jobDefinitionJson?.let { extractSeededExecutionId(it) }
             if (existingSeededId == execution.id.toString()) {
@@ -275,15 +287,16 @@ class JdbcJobStore(
         }
     }
 
-    private fun readSeededExecutionId(conn: java.sql.Connection, jobId: String): String? {
+    private fun readSeededExecutionId(conn: java.sql.Connection, jobId: String): String? =
+        selectJobDefinitionJsonForUpdate(conn, jobId)?.let { extractSeededExecutionId(it) }
+
+    private fun selectJobDefinitionJsonForUpdate(conn: java.sql.Connection, jobId: String): String? {
         conn.prepareStatementWithTimeout("SELECT definition_json FROM khrona_jobs WHERE id = ? FOR UPDATE").use { stmt ->
             stmt.setString(1, jobId)
-            val rs = stmt.executeQuery()
-            if (rs.next()) {
-                return rs.getString("definition_json")?.let { extractSeededExecutionId(it) }
+            stmt.executeQuery().use { rs ->
+                return if (rs.next()) rs.getString("definition_json") else null
             }
         }
-        return null
     }
 
     private fun extractSeededExecutionId(definitionJson: String): String? {
@@ -343,8 +356,10 @@ class JdbcJobStore(
     ): Boolean = inJdbcContext {
         val dialect = getDialect()
         inTransaction { conn ->
+            val allowNextExecution = nextExecution != null &&
+                !isJobBlocked(conn, dialect, nextExecution.jobId, "follow-up scheduling") { it.tombstoned }
             val updated = updateExecutionStatusInternal(conn, id, status, error, workerId)
-            if (updated && nextExecution != null) {
+            if (updated && allowNextExecution) {
                 upsertExecution(conn, dialect, nextExecution)
             }
             updated
@@ -562,7 +577,7 @@ class JdbcJobStore(
         val dialect = getDialect()
         inTransaction { conn ->
             val jobId = findExecutionJobId(conn, id) ?: return@inTransaction false
-            if (isJobPausedForClaim(conn, dialect, jobId)) {
+            if (isJobBlocked(conn, dialect, jobId, "claim") { it.paused || it.tombstoned }) {
                 return@inTransaction false
             }
             conn.prepareStatementWithTimeout(dialect.claimExecutionSql()).use { stmt ->
@@ -588,20 +603,40 @@ class JdbcJobStore(
         }
     }
 
-    private fun isJobPausedForClaim(conn: java.sql.Connection, dialect: JdbcDialect, jobId: String): Boolean {
+    private fun isJobBlocked(
+        conn: java.sql.Connection,
+        dialect: JdbcDialect,
+        jobId: String,
+        actionLabel: String,
+        predicate: (JobDefinition) -> Boolean
+    ): Boolean {
         conn.prepareStatementWithTimeout(dialect.selectJobForClaimSql()).use { stmt ->
             stmt.setString(1, jobId)
             stmt.executeQuery().use { rs ->
                 if (!rs.next()) return false
                 val definitionJson = rs.getString("definition_json") ?: return false
-                return try {
-                    json.decodeFromString<JobDefinition>(definitionJson).paused
-                } catch (e: Exception) {
-                    log.error("[$jobId] Refusing claim because job definition JSON could not be parsed", e)
-                    true
-                }
+                return isJobJsonBlocked(jobId, definitionJson, actionLabel, predicate)
             }
         }
+    }
+
+    /** Lenient tombstone probe: partial/legacy definition JSON without a `tombstoned: true` flag does not block seeding. */
+    private fun isTombstonedJson(definitionJson: String): Boolean {
+        val obj = json.parseToJsonElement(definitionJson) as? kotlinx.serialization.json.JsonObject ?: return false
+        val primitive = obj["tombstoned"] as? JsonPrimitive ?: return false
+        return !primitive.isString && primitive.content == "true"
+    }
+
+    private fun isJobJsonBlocked(
+        jobId: String,
+        definitionJson: String,
+        actionLabel: String,
+        predicate: (JobDefinition) -> Boolean
+    ): Boolean = try {
+        predicate(json.decodeFromString<JobDefinition>(definitionJson))
+    } catch (e: Exception) {
+        log.error("[$jobId] Refusing $actionLabel because job definition JSON could not be parsed", e)
+        true
     }
 
     override suspend fun heartbeat(id: UUID, workerId: String, leaseDuration: Duration): Boolean = inJdbcContext {
@@ -754,6 +789,109 @@ class JdbcJobStore(
                 throw e
             } finally {
                 conn.autoCommit = originalAutoCommit
+            }
+        }
+    }
+
+    override suspend fun replayDeadLetterExecution(
+        deadLetterId: UUID,
+        replayExecution: JobExecution,
+        auditError: String?
+    ): Boolean = inJdbcContext {
+        require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        val dialect = getDialect()
+        inTransaction { conn ->
+            var existingJobId: String? = null
+            var existingStatus: String? = null
+            conn.prepareStatementWithTimeout("SELECT job_id, status FROM khrona_executions WHERE id = ?").use { stmt ->
+                stmt.setString(1, deadLetterId.toString())
+                stmt.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        existingJobId = rs.getString("job_id")
+                        existingStatus = rs.getString("status")
+                    }
+                }
+            }
+            val jobId = existingJobId ?: return@inTransaction false
+            if (existingStatus != ExecutionStatus.DEAD_LETTERED.name) return@inTransaction false
+            if (jobId != replayExecution.jobId) return@inTransaction false
+            if (isJobBlocked(conn, dialect, jobId, "DLQ replay") { it.tombstoned }) return@inTransaction false
+
+            val replayExists = conn.prepareStatementWithTimeout("SELECT 1 FROM khrona_executions WHERE id = ?").use { stmt ->
+                stmt.setString(1, replayExecution.id.toString())
+                stmt.executeQuery().use { rs -> rs.next() }
+            }
+            if (replayExists) return@inTransaction false
+
+            val updated = if (auditError != null) {
+                val sql = "UPDATE khrona_executions SET status = 'REPLAYED', error = ?, completed_at = ? WHERE id = ? AND status = 'DEAD_LETTERED'"
+                conn.prepareStatementWithTimeout(sql).use { stmt ->
+                    stmt.setString(1, auditError)
+                    stmt.setTimestamp(2, Timestamp.from(Instant.now()), utcCalendar())
+                    stmt.setString(3, deadLetterId.toString())
+                    stmt.executeUpdate() > 0
+                }
+            } else {
+                val sql = "UPDATE khrona_executions SET status = 'REPLAYED', completed_at = ? WHERE id = ? AND status = 'DEAD_LETTERED'"
+                conn.prepareStatementWithTimeout(sql).use { stmt ->
+                    stmt.setTimestamp(1, Timestamp.from(Instant.now()), utcCalendar())
+                    stmt.setString(2, deadLetterId.toString())
+                    stmt.executeUpdate() > 0
+                }
+            }
+            if (!updated) return@inTransaction false
+
+            upsertExecution(conn, dialect, replayExecution)
+            true
+        }
+    }
+
+    override suspend fun cancelPendingExecutions(
+        jobId: String,
+        error: String?
+    ): List<UUID> = inJdbcContext {
+        inTransaction { conn ->
+            val pendingIds = mutableListOf<UUID>()
+            conn.prepareStatementWithTimeout("SELECT id FROM khrona_executions WHERE job_id = ? AND status = 'PENDING'").use { stmt ->
+                stmt.setString(1, jobId)
+                stmt.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        pendingIds.add(UUID.fromString(rs.getString("id")))
+                    }
+                }
+            }
+            if (pendingIds.isEmpty()) return@inTransaction emptyList()
+            val now = Timestamp.from(Instant.now())
+            val cancelledIds = mutableListOf<UUID>()
+            val sql = if (error != null) {
+                "UPDATE khrona_executions SET status = 'CANCELLED', error = ?, completed_at = ? WHERE id = ? AND status = 'PENDING'"
+            } else {
+                "UPDATE khrona_executions SET status = 'CANCELLED', completed_at = ? WHERE id = ? AND status = 'PENDING'"
+            }
+            conn.prepareStatementWithTimeout(sql).use { stmt ->
+                for (id in pendingIds) {
+                    if (error != null) {
+                        stmt.setString(1, error)
+                        stmt.setTimestamp(2, now, utcCalendar())
+                        stmt.setString(3, id.toString())
+                    } else {
+                        stmt.setTimestamp(1, now, utcCalendar())
+                        stmt.setString(2, id.toString())
+                    }
+                    if (stmt.executeUpdate() > 0) {
+                        cancelledIds.add(id)
+                    }
+                }
+            }
+            cancelledIds
+        }
+    }
+
+    override suspend fun deleteJob(jobId: String): Boolean = inJdbcContext {
+        inTransaction { conn ->
+            conn.prepareStatementWithTimeout("DELETE FROM khrona_jobs WHERE id = ?").use { stmt ->
+                stmt.setString(1, jobId)
+                stmt.executeUpdate() > 0
             }
         }
     }

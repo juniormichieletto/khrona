@@ -17,6 +17,12 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
         }
     }
 
+    override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition = synchronized(executions) {
+        val effective = JobStore.mergeRegisteredJobDefinition(jobs[job.id], job)
+        jobs[job.id] = effective
+        effective
+    }
+
     override suspend fun getJob(jobId: String): JobDefinition? = jobs[jobId]
 
     override suspend fun listJobs(): List<JobDefinition> = jobs.values.toList()
@@ -26,6 +32,7 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
     }
 
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean {
+        if (jobs[execution.jobId]?.tombstoned == true) return false
         if (seededExecutionsByJob[execution.jobId] == execution.id) return false
         if (executions.containsKey(execution.id)) {
             seededExecutionsByJob[execution.jobId] = execution.id
@@ -89,7 +96,10 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
                 return false
             }
         }
-        if (nextExecution != null && !executions.containsKey(nextExecution.id)) {
+        if (nextExecution != null &&
+            jobs[nextExecution.jobId]?.tombstoned != true &&
+            !executions.containsKey(nextExecution.id)
+        ) {
             saveExecution(nextExecution)
         }
         return updateExecutionStatus(id, status, error, workerId)
@@ -121,7 +131,7 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
         var claimed = false
         val now = Instant.now(clock)
         executions.computeIfPresent(id) { _, exec ->
-            if (jobs[exec.jobId]?.paused == true) {
+            if (jobs[exec.jobId]?.let { it.paused || it.tombstoned } == true) {
                 return@computeIfPresent exec
             }
             val expiresAt = exec.expiresAt
@@ -213,5 +223,55 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
             .toList()
         toRemove.forEach { executions.remove(it) }
         return toRemove.size
+    }
+
+    override suspend fun replayDeadLetterExecution(
+        deadLetterId: UUID,
+        replayExecution: JobExecution,
+        auditError: String?
+    ): Boolean {
+        require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        return synchronized(executions) {
+            val existing = executions[deadLetterId] ?: return@synchronized false
+            if (existing.status != ExecutionStatus.DEAD_LETTERED) return@synchronized false
+            if (existing.jobId != replayExecution.jobId) return@synchronized false
+            if (jobs[existing.jobId]?.tombstoned == true) return@synchronized false
+            if (executions.containsKey(replayExecution.id)) return@synchronized false
+            executions[deadLetterId] = existing.copy(
+                status = ExecutionStatus.REPLAYED,
+                error = auditError ?: existing.error,
+                completedAt = Instant.now(clock)
+            )
+            executions[replayExecution.id] = replayExecution
+            updatedStatuses.add(deadLetterId to ExecutionStatus.REPLAYED)
+            true
+        }
+    }
+
+    override suspend fun cancelPendingExecutions(
+        jobId: String,
+        error: String?
+    ): List<UUID> = synchronized(executions) {
+        val now = Instant.now(clock)
+        val cancelledIds = mutableListOf<UUID>()
+        executions.replaceAll { id, exec ->
+            if (exec.jobId == jobId && exec.status == ExecutionStatus.PENDING) {
+                cancelledIds.add(id)
+                updatedStatuses.add(id to ExecutionStatus.CANCELLED)
+                exec.copy(
+                    status = ExecutionStatus.CANCELLED,
+                    error = error ?: exec.error,
+                    completedAt = now
+                )
+            } else {
+                exec
+            }
+        }
+        cancelledIds
+    }
+
+    override suspend fun deleteJob(jobId: String): Boolean = synchronized(executions) {
+        seededExecutionsByJob.remove(jobId)
+        jobs.remove(jobId) != null
     }
 }

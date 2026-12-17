@@ -105,7 +105,8 @@ class JdbcCoverageTest : AbstractJdbcJobStoreTest() {
                     ExecutionStatus.DEAD_LETTERED,
                     ExecutionStatus.MISFIRED,
                     ExecutionStatus.SUPERSEDED,
-                    ExecutionStatus.CANCELLED
+                    ExecutionStatus.CANCELLED,
+                    ExecutionStatus.REPLAYED
                 )
             ) {
                 assertTrue(updated?.completedAt != null)
@@ -977,6 +978,87 @@ class JdbcCoverageTest : AbstractJdbcJobStoreTest() {
             }
         }
         assertTrue(rollbackCalled)
+    }
+
+    @Test
+    fun `H2 store covers replayDeadLetterExecution cancelPendingExecutions and deleteJob edge branches`() = runBlocking {
+        // 1. Replay when no job row exists + when definition_json is null + when definition_json is corrupt
+        val noJobId = "no-job-row-${java.util.UUID.randomUUID()}"
+        val noJobDlq = JobExecution(jobId = noJobId, scheduledAt = Instant.now().minusSeconds(10), status = ExecutionStatus.DEAD_LETTERED)
+        store.saveExecution(noJobDlq)
+        val noJobReplay = JobExecution(jobId = noJobId, scheduledAt = Instant.now())
+        assertTrue(store.replayDeadLetterExecution(noJobDlq.id, noJobReplay, auditError = null))
+        assertEquals(ExecutionStatus.REPLAYED, store.getExecution(noJobDlq.id)?.status)
+
+        val nullDefJob = "null-def-job-${java.util.UUID.randomUUID()}"
+        val corruptDefJob = "corrupt-def-job-${java.util.UUID.randomUUID()}"
+        dataSource.connection.use { conn ->
+            conn.prepareStatement("INSERT INTO khrona_jobs (id, definition_json) VALUES (?, ?)").use { stmt ->
+                stmt.setString(1, nullDefJob)
+                stmt.setNull(2, java.sql.Types.VARCHAR)
+                stmt.executeUpdate()
+                stmt.setString(1, corruptDefJob)
+                stmt.setString(2, "{corrupt-json")
+                stmt.executeUpdate()
+            }
+        }
+
+        val nullDefDlq = JobExecution(jobId = nullDefJob, scheduledAt = Instant.now().minusSeconds(5), status = ExecutionStatus.DEAD_LETTERED)
+        store.saveExecution(nullDefDlq)
+        assertTrue(store.replayDeadLetterExecution(nullDefDlq.id, JobExecution(jobId = nullDefJob, scheduledAt = Instant.now())))
+
+        val corruptDlq = JobExecution(jobId = corruptDefJob, scheduledAt = Instant.now().minusSeconds(5), status = ExecutionStatus.DEAD_LETTERED)
+        store.saveExecution(corruptDlq)
+        assertFalse(store.replayDeadLetterExecution(corruptDlq.id, JobExecution(jobId = corruptDefJob, scheduledAt = Instant.now())))
+        assertFalse(store.claimExecution(corruptDlq.id, "w-1", Duration.ofMinutes(1)))
+
+        // 2. Concurrent-update 0-row branch for replayDeadLetterExecution and cancelPendingExecutions via spy DataSource
+        val raceJob = "spy-race-job-${java.util.UUID.randomUUID()}"
+        store.saveJob(io.khrona.core.JobDefinition(id = raceJob, trigger = io.khrona.core.IntervalTrigger(Duration.ofMinutes(1))))
+        val spyDlq = JobExecution(jobId = raceJob, scheduledAt = Instant.now().minusSeconds(10), status = ExecutionStatus.DEAD_LETTERED)
+        val spyPending = JobExecution(jobId = raceJob, scheduledAt = Instant.now().minusSeconds(5), status = ExecutionStatus.PENDING)
+        store.saveExecution(spyDlq)
+        store.saveExecution(spyPending)
+
+        val spyDs = Proxy.newProxyInstance(
+            DataSource::class.java.classLoader,
+            arrayOf(DataSource::class.java)
+        ) { _, method, _ ->
+            if (method.name == "getConnection") {
+                val realConn = dataSource.connection
+                Proxy.newProxyInstance(
+                    Connection::class.java.classLoader,
+                    arrayOf(Connection::class.java)
+                ) { _, connMethod, connArgs ->
+                    when (connMethod.name) {
+                        "prepareStatement" -> {
+                            val sql = connArgs!![0] as String
+                            val realStmt = realConn.prepareStatement(sql)
+                            if (sql.contains("SET status = 'REPLAYED'") || sql.contains("SET status = 'CANCELLED'")) {
+                                Proxy.newProxyInstance(
+                                    java.sql.PreparedStatement::class.java.classLoader,
+                                    arrayOf(java.sql.PreparedStatement::class.java)
+                                ) { _, psMethod, psArgs ->
+                                    if (psMethod.name == "executeUpdate") 0
+                                    else if (psArgs != null) psMethod.invoke(realStmt, *psArgs)
+                                    else psMethod.invoke(realStmt)
+                                }
+                            } else {
+                                realStmt
+                            }
+                        }
+                        "close" -> realConn.close()
+                        else -> if (connArgs != null) connMethod.invoke(realConn, *connArgs) else connMethod.invoke(realConn)
+                    }
+                }
+            } else null
+        } as DataSource
+
+        val spyStore = JdbcJobStore(spyDs, H2Dialect())
+        val uninsertedReplay = JobExecution(jobId = raceJob, scheduledAt = Instant.now())
+        assertFalse(spyStore.replayDeadLetterExecution(spyDlq.id, uninsertedReplay, auditError = "raced"))
+        org.junit.jupiter.api.Assertions.assertNull(store.getExecution(uninsertedReplay.id))
+        assertTrue(spyStore.cancelPendingExecutions(raceJob, error = "raced").isEmpty())
     }
 }
 

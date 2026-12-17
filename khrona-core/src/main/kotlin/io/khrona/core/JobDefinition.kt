@@ -56,7 +56,10 @@ data class JobDefinition(
     val lockKey: String? = null,
     @Serializable(with = DurationSerializer::class)
     val timeout: Duration? = null,
-    val paused: Boolean = false
+    val paused: Boolean = false,
+    val tombstoned: Boolean = false,
+    @Serializable(with = InstantSerializer::class)
+    val tombstonedAt: Instant? = null
 )
 
 @Serializable

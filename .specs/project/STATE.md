@@ -86,3 +86,9 @@
 - Extended `JobStore` with `checkHealth()` and `countExecutions(query)` across `MemoryJobStore`, `JdbcJobStore` / `JdbcDialect` (including Oracle `SELECT 1 FROM DUAL`), `RedisJobStore`, and `MockJobStore`.
 - Instrumented `Scheduler` lifecycle callbacks, `aroundExecution` coroutine propagation, DLQ sampling (`deadLetterSamplingInterval`), and `Scheduler.health()` readiness/liveness state machine (`STOPPED`, `STARTING`, `UP`, `DEGRADED`, `DOWN` + startup/outage recovery).
 - Added the optional `khrona-observability` module with `compileOnly` dependencies on Micrometer and OpenTelemetry, shipping `MicrometerKhronaObserver` and `OpenTelemetryKhronaObserver` with strictly bounded metric labels.
+
+## OPS-1 Completion: DLQ Replay & Removed-Handler Reconciliation
+
+- Added `ExecutionStatus.REPLAYED`, `JobDefinition.tombstoned`/`tombstonedAt`, DLQ replay & reconciliation DTOs (`Management.kt`), observer hooks (`onDeadLetterReplayed`, `onJobTombstoned`, `ScheduleReason.DEAD_LETTER_REPLAY`), and atomic `JobStore` methods (`replayDeadLetterExecution`, `cancelPendingExecutions`, `deleteJob` + tombstoned claim refusal) across Memory, JDBC, Redis, and `MockJobStore`.
+- Added `Scheduler` APIs for DLQ inspection/replay (`listDeadLetters`, `countDeadLetters`, `getDeadLetter`, `replayDeadLetter`, `replayDeadLetters`) and removed-handler reconciliation/tombstoning (`listUnregisteredJobs`, `tombstoneJob`, `restoreJob`, `purgeTombstonedJob`, `reconcileUnregisteredJobs`), plus extended Ktor Docker E2E coverage across Memory, PostgreSQL, and Redis.
+- Spec notes: `.specs/features/ops-dlq-and-reconciliation/spec.md`.
