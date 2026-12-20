@@ -26,5 +26,5 @@ Finalizes Khrona's `1.0` public Kotlin API, SPI contracts, cross-store payload m
 4. **Automated Binary & Source Compatibility Checks + Deprecation Policy:**
    - Kotlin Gradle `abiValidation` enabled across all 6 published modules with checked-in `api/<module>.api` binary signature dumps verified during `./gradlew check` and CI.
    - Dedicated external-consumer `compatibilityTest` suite in `khrona-ktor` (compiled without internal friend-path visibility) keeping both a legacy v0.6/v0.7 consumer + minimal-SPI fixture and a finalized 1.0 public API consumer fixture.
-   - Not yet done: extending the Dockerized Ktor E2E generator (`:khrona-ktor:e2eTest`) to use `PayloadCodec` / `decodePayload` (remaining `API-1` item).
+   - Dockerized Ktor E2E generator (`:khrona-ktor:e2eTest`) updated to round-trip manual trigger payloads via `PayloadCodec.toPayload` and `ExecutionContext.decodePayload`.
    - Published SemVer 2.0 compatibility guarantees, payload evolution playbook, and `@Deprecated` lifecycle policy in `docs/api-and-compatibility.md`.

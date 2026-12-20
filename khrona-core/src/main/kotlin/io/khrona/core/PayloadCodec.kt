@@ -133,8 +133,18 @@ object PayloadCodec {
             null -> JsonNull
             is Boolean -> JsonPrimitive(value)
             is String -> JsonPrimitive(value)
-            is Number -> {
-                if (!value.toDouble().isFinite()) {
+            is Byte -> JsonPrimitive(value.toLong())
+            is Short -> JsonPrimitive(value.toLong())
+            is Int -> JsonPrimitive(value.toLong())
+            is Long -> JsonPrimitive(value)
+            is Float -> {
+                if (!value.isFinite()) {
+                    throw IllegalArgumentException("Unsupported numeric value at $path: $value")
+                }
+                JsonPrimitive(value.toDouble())
+            }
+            is Double -> {
+                if (!value.isFinite()) {
                     throw IllegalArgumentException("Unsupported numeric value at $path: $value")
                 }
                 JsonPrimitive(value)

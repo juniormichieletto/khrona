@@ -134,6 +134,23 @@ class PayloadCodecTest {
             PayloadCodec.normalize(Float.POSITIVE_INFINITY)
         }
         assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(java.math.BigDecimal("12.34"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(java.math.BigInteger("123456789012345678901234567890"))
+        }
+        val customNumber = object : Number() {
+            override fun toByte(): Byte = 1
+            override fun toDouble(): Double = 1.0
+            override fun toFloat(): Float = 1.0f
+            override fun toInt(): Int = 1
+            override fun toLong(): Long = 1L
+            override fun toShort(): Short = 1
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(customNumber)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
             PayloadCodec.normalize(mapOf(123 to "bad-key"))
         }
         assertThrows(IllegalArgumentException::class.java) {
