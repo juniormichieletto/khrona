@@ -25,6 +25,9 @@ fi
 
 TAG="v$VERSION"
 
+# Validate tag, README, and CHANGELOG version consistency before running tests or tagging
+./scripts/check-release-version.sh "$TAG"
+
 echo "Releasing version $VERSION (Tag: $TAG) from branch $BRANCH"
 
 # Check if tag already exists
