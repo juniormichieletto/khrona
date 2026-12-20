@@ -46,7 +46,7 @@ All built-in stores share `PayloadCodec`, so a payload round-trips to the same r
 | `Iterable` (including `Set`) | unmodifiable `List<Any?>` |
 | `Map<String, *>` | unmodifiable `Map<String, Any?>` |
 
-`NaN` / `Infinity`, non-`String` map keys, and arbitrary objects fail fast with `IllegalArgumentException`. `MemoryJobStore` now applies the same normalization, so in-memory tests behave like production stores (an `Int` payload comes back as `Long`, for example).
+`NaN` / `Infinity`, `BigDecimal` / `BigInteger`, integers outside signed 64-bit `Long` range (such as `ULong > Long.MAX_VALUE`), non-`String` map keys, and arbitrary objects fail fast with `IllegalArgumentException` (encode arbitrary-precision or unsigned 64-bit values as `String`). `MemoryJobStore` now applies the same normalization, so in-memory tests behave like production stores (an `Int` payload comes back as `Long`, for example).
 
 **Typed payloads.** Use `@Serializable` classes:
 

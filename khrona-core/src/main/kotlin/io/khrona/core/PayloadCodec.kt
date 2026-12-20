@@ -83,12 +83,15 @@ object PayloadCodec {
     /**
      * Converts a `@Serializable` [value] into Khrona's canonical JSON-compatible payload representation
      * using [serializer] and [json].
+     *
+     * @throws IllegalArgumentException if the serialized JSON contains integers outside signed 64-bit
+     * [Long] range (e.g. `ULong > Long.MAX_VALUE`) or non-finite floating-point values.
      */
     fun <T> toPayload(
         value: T,
         serializer: SerializationStrategy<T>,
         json: Json = DEFAULT_JSON
-    ): Any? = json.encodeToJsonElement(serializer, value).toCanonicalValue()
+    ): Any? = json.encodeToJsonElement(serializer, value).toValidatedCanonicalValue("$")
 
     /**
      * Converts a `@Serializable` [value] into Khrona's canonical JSON-compatible payload representation.
@@ -168,6 +171,51 @@ object PayloadCodec {
             }
             else -> throw IllegalArgumentException("Unsupported payload type at $path: ${value.javaClass.name}")
         }
+    }
+
+    private fun JsonElement.toValidatedCanonicalValue(path: String): Any? {
+        return when (this) {
+            JsonNull -> null
+            is JsonPrimitive -> {
+                if (isString) {
+                    content
+                } else {
+                    booleanOrNull ?: longOrNull ?: run {
+                        if (isIntegerLiteral(content)) {
+                            throw IllegalArgumentException(
+                                "Unsupported integer value outside 64-bit signed Long range at $path: $content (serialize large integers as String)"
+                            )
+                        }
+                        doubleOrNull?.takeIf { it.isFinite() }
+                            ?: throw IllegalArgumentException("Unsupported numeric value at $path: $content")
+                    }
+                }
+            }
+            is JsonObject -> {
+                val result = LinkedHashMap<String, Any?>(size)
+                for ((key, value) in entries) {
+                    result[key] = value.toValidatedCanonicalValue("$path.$key")
+                }
+                Collections.unmodifiableMap(result)
+            }
+            is JsonArray -> {
+                val result = ArrayList<Any?>(size)
+                for (index in indices) {
+                    result.add(this[index].toValidatedCanonicalValue("$path[$index]"))
+                }
+                Collections.unmodifiableList(result)
+            }
+        }
+    }
+
+    private fun isIntegerLiteral(raw: String): Boolean {
+        if (raw.isEmpty()) return false
+        val start = if (raw[0] == '-') 1 else 0
+        if (start == raw.length) return false
+        for (i in start until raw.length) {
+            if (raw[i] !in '0'..'9') return false
+        }
+        return true
     }
 
     private fun JsonElement.toCanonicalValue(): Any? {

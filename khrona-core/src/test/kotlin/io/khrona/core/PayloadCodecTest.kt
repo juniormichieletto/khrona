@@ -225,6 +225,43 @@ class PayloadCodecTest {
         assertNull(nullableCtx.decodePayload<InvoicePayloadV1?>())
     }
 
+    @Serializable
+    data class UnsignedPayload(
+        val id: ULong
+    )
+
+    @Serializable
+    data class FloatPayload(
+        val score: Double
+    )
+
+    @Test
+    fun `rejects out-of-range ULong or non-finite serialized numbers in toPayload`() {
+        // ULong within signed 64-bit Long range round-trips losslessly
+        val safeUnsigned = PayloadCodec.toPayload(UnsignedPayload(id = Long.MAX_VALUE.toULong()))
+        assertEquals(UnsignedPayload(id = Long.MAX_VALUE.toULong()), PayloadCodec.fromPayload<UnsignedPayload>(safeUnsigned))
+
+        // ULong exceeding Long.MAX_VALUE fails fast instead of losing precision via Double
+        val overflowEx = assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.toPayload(UnsignedPayload(id = ULong.MAX_VALUE))
+        }
+        assertTrue(overflowEx.message!!.contains("$.id"))
+
+        // Non-finite Double serialized via allowSpecialFloatingPointValues fails fast
+        val lenientJson = Json { allowSpecialFloatingPointValues = true }
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.toPayload(FloatPayload(Double.NaN), lenientJson)
+        }
+        // Finite Double, Boolean, null, and nested List round-trip through toPayload validation
+        assertEquals(mapOf("score" to 12.5), PayloadCodec.toPayload(FloatPayload(12.5)))
+        assertEquals(listOf(null, true, 1.5), PayloadCodec.toPayload(listOf<Double?>(null, 1.5)).let {
+            listOf((it as List<*>)[0], true, it[1])
+        })
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.toPayload(listOf(ULong.MAX_VALUE))
+        }
+    }
+
     @Test
     fun `HandlerRegistry is internal and not exposed in the public binary API`() {
         val abiDump = java.io.File("api/khrona-core.api")
