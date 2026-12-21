@@ -36,6 +36,6 @@ This document records the runtime, framework, database, and Redis versions Khron
 ## Artifact Signing, Provenance & SBOM Expectations
 
 - **Signing:** All Maven Central artifacts are GPG-signed during `./gradlew publishAggregationToCentralPortal` (using `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE` repository secrets) and published with checksums verified by Maven Central.
-- **Release gating:** [`.github/workflows/publish.yml`](../.github/workflows/publish.yml) gates publication on the `verify` job (`check-release-version.sh`, `checkKotlinAbi`, `test`, `:khrona-ktor:compatibilityTest`, JaCoCo thresholds + `check_coverage.py`, `:khrona-ktor:e2eTest`, and Pitest mutation testing + `check_mutation_coverage.py`) running on the exact tagged commit.
+- **Release gating:** [`.github/workflows/publish.yml`](../.github/workflows/publish.yml) gates publication on three parallel verification jobs (`verify-test`, `verify-e2e`, and `verify-mutation` covering `check-release-version.sh`, `checkKotlinAbi`, `test`, `:khrona-ktor:compatibilityTest`, JaCoCo thresholds + `check_coverage.py`, `:khrona-ktor:e2eTest`, and Pitest mutation testing + `check_mutation_coverage.py`) running on the exact tagged commit.
 - **GitHub releases:** Managed by JReleaser (`jreleaser.yml`) for release notes and tag visibility only; JAR assets are distributed solely via Maven Central.
 - **SBOM / provenance:** Automated CycloneDX SBOM generation and SLSA provenance attestations are not yet generated in CI and remain a follow-up item for post-1.0 hardening unless required earlier.

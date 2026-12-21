@@ -109,6 +109,6 @@ jobs:
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
 
       - name: Create GitHub release
-        run: ./gradlew jreleaserRelease
+        run: ./gradlew jreleaserRelease -PreleaseVersion="${GITHUB_REF_NAME#v}"
         env:
           JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

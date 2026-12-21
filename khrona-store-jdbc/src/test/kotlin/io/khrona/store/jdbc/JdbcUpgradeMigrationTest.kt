@@ -727,6 +727,115 @@ class JdbcUpgradeMigrationTest {
         }
         assertTrue(ex.message!!.contains("missing version 1"))
     }
+
+    @Test
+    fun `mysql migration batches khrona_executions alter and buffers GET_LOCK query timeout`() = runBlocking {
+        val executedSql = mutableListOf<String>()
+        var getLockQueryTimeout: Int? = null
+        var getLockSql: String? = null
+        var currentQueryTimeout = 0
+        var autoCommit = true
+        var closed = false
+
+        val conn = Proxy.newProxyInstance(
+            Connection::class.java.classLoader,
+            arrayOf(Connection::class.java)
+        ) { _, m, args ->
+            when (m.name) {
+                "getAutoCommit" -> autoCommit
+                "setAutoCommit" -> { autoCommit = args[0] as Boolean; null }
+                "isClosed" -> closed
+                "close" -> { closed = true; null }
+                "createStatement" -> Proxy.newProxyInstance(
+                    Statement::class.java.classLoader,
+                    arrayOf(Statement::class.java)
+                ) { _, sm, sargs ->
+                    when (sm.name) {
+                        "setQueryTimeout" -> { currentQueryTimeout = sargs[0] as Int; null }
+                        "execute" -> {
+                            executedSql.add(sargs[0] as String)
+                            true
+                        }
+                        "executeQuery" -> {
+                            val sql = sargs[0] as String
+                            val result: Pair<Boolean, String?> = when {
+                                sql.contains("GET_LOCK") -> {
+                                    getLockSql = sql
+                                    getLockQueryTimeout = currentQueryTimeout
+                                    true to "1"
+                                }
+                                sql.contains("@@session.time_zone") -> true to "+00:00"
+                                sql.contains("RELEASE_LOCK") -> true to "1"
+                                else -> false to null
+                            }
+                            var next = result.first
+                            Proxy.newProxyInstance(
+                                ResultSet::class.java.classLoader,
+                                arrayOf(ResultSet::class.java)
+                            ) { _, rm, _ ->
+                                when (rm.name) {
+                                    "next" -> { val current = next; next = false; current }
+                                    "getString" -> result.second
+                                    "close" -> null
+                                    else -> null
+                                }
+                            }
+                        }
+                        "close" -> null
+                        else -> null
+                    }
+                }
+                "prepareStatement" -> Proxy.newProxyInstance(
+                    PreparedStatement::class.java.classLoader,
+                    arrayOf(PreparedStatement::class.java)
+                ) { _, pm, _ ->
+                    when (pm.name) {
+                        "execute" -> true
+                        "executeUpdate" -> 1
+                        "setQueryTimeout", "setInt", "setString", "close" -> null
+                        else -> null
+                    }
+                }
+                else -> null
+            }
+        } as Connection
+
+        val ds = Proxy.newProxyInstance(
+            DataSource::class.java.classLoader,
+            arrayOf(DataSource::class.java)
+        ) { _, m, _ ->
+            if (m.name == "getConnection") conn else null
+        } as DataSource
+
+        JdbcJobStore(ds, MySqlDialect(), queryTimeoutSeconds = 30).migrate()
+
+        val executionAlters = executedSql.filter { it.startsWith("ALTER TABLE khrona_executions") }
+        val jobAlters = executedSql.filter { it.startsWith("ALTER TABLE khrona_jobs") }
+        assertEquals(1, executionAlters.size, "Expected a single batched ALTER TABLE for khrona_executions")
+        assertEquals(1, jobAlters.size, "Expected a single ALTER TABLE for khrona_jobs")
+        assertTrue(executionAlters.single().contains("MODIFY scheduled_at DATETIME(6) NOT NULL"))
+        assertTrue(executionAlters.single().contains("MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)"))
+        assertTrue(getLockSql!!.contains(", 30)"))
+        assertEquals(35, getLockQueryTimeout, "GET_LOCK statement queryTimeout should buffer lock wait duration")
+    }
+
+    @Test
+    fun `migration checksum is invariant across LF, CRLF, and CR line endings`() {
+        val raw = JdbcJobStore::class.java.getResource("/khrona/migrations/V1__baseline.sql")!!.readText()
+        val lf = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val crlf = lf.replace("\n", "\r\n")
+        val cr = lf.replace("\n", "\r")
+
+        val lfStatements = parseMigrationStatements(lf)
+        val crlfStatements = parseMigrationStatements(crlf)
+        val crStatements = parseMigrationStatements(cr)
+
+        assertEquals(lfStatements, crlfStatements)
+        assertEquals(lfStatements, crStatements)
+        assertEquals(expectedV1Checksum, computeMigrationChecksum(lfStatements))
+        assertEquals(expectedV1Checksum, computeMigrationChecksum(crlfStatements))
+        assertEquals(expectedV1Checksum, computeMigrationChecksum(crStatements))
+    }
 }
 
 internal fun createLegacySchema(ds: DataSource, dialect: JdbcDialect) {

@@ -50,7 +50,7 @@ For a new release:
    ```
 
 5. Commit the release changes.
-6. Create and push the release tag (or run `./release.sh`):
+6. Create and push the release tag (or run `./release.sh`, which runs `./scripts/verify-all.sh --fast --tag "$TAG"` locally before tagging and leaves full E2E and mutation verification to the tag workflow):
 
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
@@ -59,9 +59,9 @@ For a new release:
 
 The GitHub Actions tag workflow (`.github/workflows/publish.yml`) then:
 
-1. Runs the `verify` job on the exact tagged commit (`check-release-version.sh`, `checkKotlinAbi`, `test`, `:khrona-ktor:compatibilityTest`, JaCoCo thresholds + `check_coverage.py`, `:khrona-ktor:e2eTest`, and Pitest + `check_mutation_coverage.py`).
-2. Only after `verify` passes, publishes signed Maven artifacts with `./gradlew publishAggregationToCentralPortal -PreleaseVersion="${GITHUB_REF_NAME#v}"`.
-3. Runs `./gradlew jreleaserRelease` to create a GitHub release with generated notes and no attached assets.
+1. Runs three parallel verification jobs on the exact tagged commit: `verify-test` (`check-release-version.sh`, `checkKotlinAbi`, `test`, `:khrona-ktor:compatibilityTest`, JaCoCo thresholds + `check_coverage.py`), `verify-e2e` (`:khrona-ktor:e2eTest`), and `verify-mutation` (Pitest + `check_mutation_coverage.py`).
+2. Only after `verify-test`, `verify-e2e`, and `verify-mutation` all pass, publishes signed Maven artifacts with `./gradlew publishAggregationToCentralPortal -PreleaseVersion="${GITHUB_REF_NAME#v}"`.
+3. Runs `./gradlew jreleaserRelease -PreleaseVersion="${GITHUB_REF_NAME#v}"` to create a GitHub release with generated notes and no attached assets.
 
 The workflow uses `GITHUB_TOKEN` as `JRELEASER_GITHUB_TOKEN`.
 

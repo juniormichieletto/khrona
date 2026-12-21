@@ -16,18 +16,31 @@ private data class SchemaMigration(
 ) {
     // Checksum is derived solely from the immutable versioned SQL resource so it stays
     // identical across all database engines and immune to dialect-specific conversion tweaks.
-    val checksum: String = MessageDigest.getInstance("SHA-256")
-        .digest(statements.joinToString(";\n").toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it) }
+    val checksum: String = computeMigrationChecksum(statements)
 }
 
+internal fun parseMigrationStatements(rawSql: String): List<String> =
+    rawSql.replace("\r\n", "\n")
+        .replace('\r', '\n')
+        .split(';')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+
+internal fun computeMigrationChecksum(statements: List<String>): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(statements.joinToString(";\n").toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
 private val mysqlBaselineConversions = listOf(
-    "ALTER TABLE khrona_executions MODIFY scheduled_at DATETIME(6) NOT NULL",
-    "ALTER TABLE khrona_executions MODIFY started_at DATETIME(6) NULL",
-    "ALTER TABLE khrona_executions MODIFY completed_at DATETIME(6) NULL",
-    "ALTER TABLE khrona_executions MODIFY claimed_at DATETIME(6) NULL",
-    "ALTER TABLE khrona_executions MODIFY expires_at DATETIME(6) NULL",
-    "ALTER TABLE khrona_executions MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)",
+    """
+    ALTER TABLE khrona_executions
+        MODIFY scheduled_at DATETIME(6) NOT NULL,
+        MODIFY started_at DATETIME(6) NULL,
+        MODIFY completed_at DATETIME(6) NULL,
+        MODIFY claimed_at DATETIME(6) NULL,
+        MODIFY expires_at DATETIME(6) NULL,
+        MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)
+    """.trimIndent(),
     "ALTER TABLE khrona_jobs MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)"
 )
 
@@ -39,7 +52,7 @@ private val baselineValidationQueries = listOf(
 internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, timeout: Int) {
     val baseline = JdbcJobStore::class.java.getResource("/khrona/migrations/V1__baseline.sql")?.readText()
         ?: error("Frozen V1 baseline migration resource not found")
-    val statements = baseline.split(';').map(String::trim).filter(String::isNotEmpty)
+    val statements = parseMigrationStatements(baseline)
     val migrations = listOf(
         SchemaMigration(1, "Baseline schema", statements, mysqlBaselineConversions)
     )
@@ -106,7 +119,7 @@ private fun withMySqlMigrationLock(conn: Connection, timeout: Int, block: () -> 
     var primaryFailure: Throwable? = null
     try {
         lockAttempted = true
-        val lockResult = conn.queryMigrationString("SELECT GET_LOCK($lockName, $timeout)", timeout)
+        val lockResult = conn.queryMigrationString("SELECT GET_LOCK($lockName, $timeout)", timeout + 5)
         lockAcquired = lockResult == "1"
         if (!lockAcquired) {
             lockDefinitelyNotHeld = true
