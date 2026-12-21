@@ -80,6 +80,7 @@ class MySqlJobStoreTest : AbstractJdbcJobStoreTest() {
     fun `migrate must upgrade legacy MySQL timestamp columns`() = runBlocking {
         dataSource.connection.use { conn ->
             conn.createStatement().use { stmt ->
+                stmt.execute("DROP TABLE IF EXISTS khrona_schema_history")
                 stmt.execute("DROP TABLE IF EXISTS khrona_executions")
                 stmt.execute("DROP TABLE IF EXISTS khrona_jobs")
                 val oldSchema = JdbcJobStore::class.java.getResource("/khrona_schema.sql")!!.readText()
@@ -91,7 +92,14 @@ class MySqlJobStoreTest : AbstractJdbcJobStoreTest() {
             }
         }
         val store = JdbcJobStore(dataSource)
+        val historical = JobExecution(jobId = "historical", scheduledAt = Instant.parse("2025-01-02T03:04:05Z"))
+        dataSource.connection.use { conn ->
+            conn.createStatement().use { it.execute("SET SESSION time_zone = '+00:00'") }
+        }
+        store.saveExecution(historical)
+        val before = store.getExecution(historical.id)
         store.migrate()
+        assertEquals(before, store.getExecution(historical.id))
         val exec = JobExecution(jobId = "once-upgrade", scheduledAt = Instant.EPOCH)
         store.saveExecution(exec)
         assertEquals(Instant.EPOCH, store.getExecution(exec.id)?.scheduledAt)

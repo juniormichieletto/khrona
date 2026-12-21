@@ -49,6 +49,20 @@ abstract class AbstractJdbcJobStoreTest : JobStoreContract {
     }
 
     @Test
+    fun `populated v0_7 schema survives concurrent upgrade and reopen`() = runBlocking {
+        val dialect = JdbcJobStore.resolveDialect(dataSource)
+        dataSource.connection.use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("DROP TABLE khrona_schema_history")
+                stmt.execute("DROP TABLE khrona_executions")
+                stmt.execute("DROP TABLE khrona_jobs")
+            }
+        }
+        createLegacySchema(dataSource, dialect)
+        verifyLegacyUpgrade(dataSource)
+    }
+
+    @Test
     fun `should save and get job`() = runBlocking {
         val job = JobDefinition(
             id = "test-job",

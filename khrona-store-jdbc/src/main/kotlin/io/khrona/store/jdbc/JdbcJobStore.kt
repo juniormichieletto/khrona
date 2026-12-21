@@ -98,86 +98,8 @@ class JdbcJobStore(
         }
     }
 
-    suspend fun migrate() = inJdbcContext {
-        var sql = this::class.java.getResource("/khrona_schema.sql")?.readText()
-            ?: throw IllegalStateException("Schema file not found")
-        
-        val dialect = getDialect()
-        if (dialect is OracleDialect) {
-            sql = sql.replace("TEXT", "CLOB")
-                .replace("IF NOT EXISTS", "") 
-        }
-
-        if (dialect is MySqlDialect) {
-            // MySQL doesn't support IF NOT EXISTS for indexes in a simple way,
-            // and MySQL TIMESTAMP rejects Instant.EPOCH ('1970-01-01 00:00:00' used by once()).
-            sql = sql.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX")
-                .replace(" TIMESTAMP", " DATETIME(6)")
-                .replace("DEFAULT CURRENT_TIMESTAMP", "DEFAULT CURRENT_TIMESTAMP(6)")
-        }
-        
-        dataSource.connection.use { conn ->
-            val originalAutoCommit = conn.autoCommit
-            conn.autoCommit = false
-            try {
-                conn.createStatement().use { stmt ->
-                    sql.split(";").forEach { part ->
-                        val statement = part.trim()
-                        if (statement.isNotEmpty()) {
-                            try {
-                                stmt.execute(statement)
-                            } catch (e: Exception) {
-                                if (isIgnorableMigrationError(statement, e)) {
-                                    log.debug("Idempotent migration step already applied, skipping: {}", statement)
-                                } else {
-                                    throw e
-                                }
-                            }
-                        }
-                    }
-
-                    if (dialect is MySqlDialect) {
-                        val alterStatements = listOf(
-                            "ALTER TABLE khrona_executions MODIFY scheduled_at DATETIME(6) NOT NULL",
-                            "ALTER TABLE khrona_executions MODIFY started_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY completed_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY claimed_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY expires_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)",
-                            "ALTER TABLE khrona_jobs MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)"
-                        )
-                        alterStatements.forEach { statement ->
-                            try {
-                                stmt.execute(statement)
-                            } catch (e: Exception) {
-                                if (isIgnorableMigrationError(statement, e)) {
-                                    log.debug("Idempotent column modification already applied, skipping: {}", statement)
-                                } else {
-                                    throw e
-                                }
-                            }
-                        }
-                    }
-                }
-                conn.commit()
-            } catch (e: Exception) {
-                conn.rollback()
-                throw e
-            } finally {
-                conn.autoCommit = originalAutoCommit
-            }
-        }
-    }
-
-    private fun isIgnorableMigrationError(statement: String, error: Exception): Boolean {
-        val message = error.message.orEmpty()
-        val isCreateIndex = statement.startsWith("CREATE INDEX", ignoreCase = true)
-        val isCreateTable = statement.startsWith("CREATE TABLE", ignoreCase = true)
-        return (isCreateIndex && (
-            message.contains("already exists", ignoreCase = true) ||
-                message.contains("Duplicate key name", ignoreCase = true)
-            )) ||
-            ((isCreateIndex || isCreateTable) && message.contains("ORA-00955", ignoreCase = true))
+    suspend fun migrate(): Unit = inJdbcContext {
+        migrateJdbcSchema(dataSource, getDialect(), queryTimeoutSeconds)
     }
 
     override suspend fun saveJob(job: JobDefinition): Unit = inJdbcContext {
