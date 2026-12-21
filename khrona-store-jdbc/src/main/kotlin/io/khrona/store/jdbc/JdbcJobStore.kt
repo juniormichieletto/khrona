@@ -159,13 +159,15 @@ class JdbcJobStore(
     }
 
     override suspend fun saveExecution(execution: JobExecution): Unit = inJdbcContext {
+        val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
         val dialect = getDialect()
         withWriteConnection { conn ->
-            upsertExecution(conn, dialect, execution)
+            upsertExecution(conn, dialect, execution, payloadJson)
         }
     }
 
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean = inJdbcContext {
+        val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
         val dialect = getDialect()
         inTransaction { conn ->
             val jobDefinitionJson = selectJobDefinitionJsonForUpdate(conn, execution.jobId)
@@ -204,7 +206,7 @@ class JdbcJobStore(
             if (matchedAny) {
                 return@inTransaction false
             }
-            upsertExecution(conn, dialect, execution)
+            upsertExecution(conn, dialect, execution, payloadJson)
             true
         }
     }
@@ -240,15 +242,18 @@ class JdbcJobStore(
 
     private fun utcCalendar(): Calendar = UTC_CALENDAR.get()
 
-    private fun upsertExecution(conn: java.sql.Connection, dialect: JdbcDialect, execution: JobExecution) {
+    private fun upsertExecution(
+        conn: java.sql.Connection,
+        dialect: JdbcDialect,
+        execution: JobExecution,
+        payloadJson: String?
+    ) {
         conn.prepareStatementWithTimeout(dialect.upsertExecutionSql()).use { stmt ->
             stmt.setString(1, execution.id.toString())
             stmt.setString(2, execution.jobId)
             stmt.setString(3, execution.status.name)
             stmt.setTimestamp(4, Timestamp.from(execution.scheduledAt), utcCalendar())
             stmt.setInt(5, execution.attempt)
-            
-            val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
             stmt.setString(6, payloadJson)
             stmt.setString(7, execution.lockKey)
             stmt.setString(8, execution.correlationId)
@@ -274,16 +279,14 @@ class JdbcJobStore(
         workerId: String?,
         nextExecution: JobExecution?
     ): Boolean = inJdbcContext {
-        if (nextExecution != null) {
-            PayloadCodec.encodeToJsonString(nextExecution.payload)
-        }
+        val nextPayloadJson = nextExecution?.let { PayloadCodec.encodeToJsonString(it.payload) }
         val dialect = getDialect()
         inTransaction { conn ->
             val allowNextExecution = nextExecution != null &&
                 !isJobBlocked(conn, dialect, nextExecution.jobId, "follow-up scheduling") { it.tombstoned }
             val updated = updateExecutionStatusInternal(conn, id, status, error, workerId)
             if (updated && allowNextExecution) {
-                upsertExecution(conn, dialect, nextExecution)
+                upsertExecution(conn, dialect, nextExecution, nextPayloadJson)
             }
             updated
         }
@@ -722,6 +725,7 @@ class JdbcJobStore(
         auditError: String?
     ): Boolean = inJdbcContext {
         require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        val replayPayloadJson = PayloadCodec.encodeToJsonString(replayExecution.payload)
         val dialect = getDialect()
         inTransaction { conn ->
             var existingJobId: String? = null
@@ -764,7 +768,7 @@ class JdbcJobStore(
             }
             if (!updated) return@inTransaction false
 
-            upsertExecution(conn, dialect, replayExecution)
+            upsertExecution(conn, dialect, replayExecution, replayPayloadJson)
             true
         }
     }

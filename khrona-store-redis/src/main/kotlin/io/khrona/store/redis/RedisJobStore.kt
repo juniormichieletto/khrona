@@ -183,9 +183,9 @@ class RedisJobStore private constructor(
         workerId: String?,
         nextExecution: JobExecution?
     ): Boolean = inRedisContext {
+        val nextStored = nextExecution?.toStored()
         val current = getStoredExecution(id) ?: return@inRedisContext false
         val completedAt = if (status.isTerminal) Instant.now().toString() else current.completedAt ?: ""
-        val nextStored = nextExecution?.toStored()
         commands.eval<Long>(
             UPDATE_EXECUTION_STATUS_SCRIPT,
             ScriptOutputType.INTEGER,

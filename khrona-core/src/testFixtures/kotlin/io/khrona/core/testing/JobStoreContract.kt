@@ -1245,19 +1245,52 @@ interface JobStoreContract {
             }
         }
 
-        // completeExecution validates follow-up payload up front even when ownership does not match
+        // completeExecution validates follow-up payload up front even when ownership does not match or execution is missing
+        for (targetId in listOf(savedExec.id, UUID.randomUUID())) {
+            try {
+                store.completeExecution(
+                    id = targetId,
+                    status = ExecutionStatus.SUCCESS,
+                    workerId = "wrong-worker",
+                    nextExecution = JobExecution(
+                        jobId = jobId,
+                        scheduledAt = Instant.now().plusSeconds(60),
+                        payload = Double.NaN
+                    )
+                )
+                fail("Expected IllegalArgumentException for invalid nextExecution payload (targetId=$targetId)")
+            } catch (_: IllegalArgumentException) {
+                // Expected
+            }
+        }
+
+        // seedInitialExecution validates payload up front even when the job is tombstoned
+        val tombPayloadJobId = "payload-tombstoned-seed-$runId"
+        store.saveJob(job.copy(id = tombPayloadJobId, tombstoned = true, tombstonedAt = Instant.now()))
         try {
-            store.completeExecution(
-                id = savedExec.id,
-                status = ExecutionStatus.SUCCESS,
-                workerId = "wrong-worker",
-                nextExecution = JobExecution(
-                    jobId = jobId,
-                    scheduledAt = Instant.now().plusSeconds(60),
+            store.seedInitialExecution(
+                JobExecution(
+                    jobId = tombPayloadJobId,
+                    scheduledAt = Instant.now(),
                     payload = Double.NaN
                 )
             )
-            fail("Expected IllegalArgumentException for invalid nextExecution payload even with mismatched workerId")
+            fail("Expected IllegalArgumentException for invalid payload on tombstoned seedInitialExecution")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+
+        // replayDeadLetterExecution validates payload up front even when deadLetterId does not exist
+        try {
+            store.replayDeadLetterExecution(
+                deadLetterId = UUID.randomUUID(),
+                replayExecution = JobExecution(
+                    jobId = jobId,
+                    scheduledAt = Instant.now(),
+                    payload = Double.NaN
+                )
+            )
+            fail("Expected IllegalArgumentException for invalid payload on missing replayDeadLetterExecution")
         } catch (_: IllegalArgumentException) {
             // Expected
         }

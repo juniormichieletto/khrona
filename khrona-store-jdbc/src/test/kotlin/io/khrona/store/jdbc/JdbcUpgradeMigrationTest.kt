@@ -490,6 +490,162 @@ class JdbcUpgradeMigrationTest {
     }
 
     @Test
+    fun `migrate preserves primary exception on rollback or connection restore failure and coalesces MySQL database name`() {
+        fun failureMockDataSource(
+            initialIsolation: Int = Connection.TRANSACTION_SERIALIZABLE,
+            failOnMigration: Boolean = false,
+            failOnRollback: Boolean = false,
+            failOnRestoreAutoCommit: Boolean = false,
+            failOnRestoreIsolation: Boolean = false,
+            onQuery: (sql: String) -> Pair<Boolean, String?> = { false to null },
+            onAborted: () -> Unit = {}
+        ): DataSource {
+            var currentIsolation = initialIsolation
+            var autoCommit = true
+            var closed = false
+
+            val conn = Proxy.newProxyInstance(
+                Connection::class.java.classLoader,
+                arrayOf(Connection::class.java)
+            ) { _, m, args ->
+                when (m.name) {
+                    "getAutoCommit" -> autoCommit
+                    "setAutoCommit" -> {
+                        val next = args[0] as Boolean
+                        if (failOnRestoreAutoCommit && next) throw SQLException("restore autoCommit failed")
+                        autoCommit = next
+                        null
+                    }
+                    "getTransactionIsolation" -> currentIsolation
+                    "setTransactionIsolation" -> {
+                        val next = args[0] as Int
+                        if (failOnRestoreIsolation && next == initialIsolation) throw SQLException("restore isolation failed")
+                        currentIsolation = next
+                        null
+                    }
+                    "isClosed" -> closed
+                    "commit" -> null
+                    "rollback" -> {
+                        if (failOnRollback) throw SQLException("rollback failed")
+                        null
+                    }
+                    "abort" -> { closed = true; onAborted(); null }
+                    "close" -> { closed = true; null }
+                    "createStatement" -> Proxy.newProxyInstance(
+                        Statement::class.java.classLoader,
+                        arrayOf(Statement::class.java)
+                    ) { _, sm, sargs ->
+                        when (sm.name) {
+                            "execute" -> {
+                                val sql = sargs[0] as String
+                                if (failOnMigration && sql.startsWith("CREATE TABLE")) {
+                                    throw SQLException("primary migration failure")
+                                }
+                                true
+                            }
+                            "executeQuery" -> {
+                                val (hasRow, value) = onQuery(sargs[0] as String)
+                                var consumed = false
+                                Proxy.newProxyInstance(
+                                    ResultSet::class.java.classLoader,
+                                    arrayOf(ResultSet::class.java)
+                                ) { _, rm, _ ->
+                                    when (rm.name) {
+                                        "next" -> if (hasRow && !consumed) { consumed = true; true } else false
+                                        "getString" -> value
+                                        "close" -> null
+                                        else -> null
+                                    }
+                                }
+                            }
+                            "setQueryTimeout", "close" -> null
+                            else -> null
+                        }
+                    }
+                    "prepareStatement" -> Proxy.newProxyInstance(
+                        PreparedStatement::class.java.classLoader,
+                        arrayOf(PreparedStatement::class.java)
+                    ) { _, pm, _ ->
+                        when (pm.name) {
+                            "executeUpdate" -> 1
+                            "execute" -> true
+                            "setQueryTimeout", "setInt", "setString", "close" -> null
+                            else -> null
+                        }
+                    }
+                    else -> null
+                }
+            } as Connection
+
+            return Proxy.newProxyInstance(
+                DataSource::class.java.classLoader,
+                arrayOf(DataSource::class.java)
+            ) { _, m, _ ->
+                if (m.name == "getConnection") conn else null
+            } as DataSource
+        }
+
+        // 1. Primary migration error is preserved when both rollback and autoCommit restore fail; connection is aborted
+        var abortedOnPrimaryFailure = false
+        val primaryEx = assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    failureMockDataSource(
+                        failOnMigration = true,
+                        failOnRollback = true,
+                        failOnRestoreAutoCommit = true,
+                        onAborted = { abortedOnPrimaryFailure = true }
+                    ),
+                    PostgresDialect()
+                ).migrate()
+            }
+        }
+        assertEquals("primary migration failure", primaryEx.message)
+        assertTrue(primaryEx.suppressed.any { it.message == "rollback failed" })
+        assertTrue(primaryEx.suppressed.any { it.message == "restore autoCommit failed" })
+        assertTrue(abortedOnPrimaryFailure)
+
+        // 2. Restore failure after successful migration aborts connection and throws restore error
+        var abortedOnRestoreFailure = false
+        val restoreEx = assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    failureMockDataSource(
+                        failOnRestoreIsolation = true,
+                        onAborted = { abortedOnRestoreFailure = true }
+                    ),
+                    PostgresDialect()
+                ).migrate()
+            }
+        }
+        assertEquals("restore isolation failed", restoreEx.message)
+        assertTrue(abortedOnRestoreFailure)
+
+        // 3. MySQL lock name uses COALESCE(DATABASE(), '') so NULL database never produces a NULL lock key
+        val lockQueries = mutableListOf<String>()
+        runBlocking {
+            JdbcJobStore(
+                failureMockDataSource(
+                    onQuery = { sql ->
+                        if (sql.contains("GET_LOCK") || sql.contains("RELEASE_LOCK")) {
+                            lockQueries.add(sql)
+                        }
+                        when {
+                            sql.contains("GET_LOCK") -> true to "1"
+                            sql.contains("@@session.time_zone") -> true to "+00:00"
+                            sql.contains("RELEASE_LOCK") -> true to "1"
+                            else -> false to null
+                        }
+                    }
+                ),
+                MySqlDialect()
+            ).migrate()
+        }
+        assertEquals(2, lockQueries.size)
+        assertTrue(lockQueries.all { it.contains("COALESCE(DATABASE(), '')") })
+    }
+
+    @Test
     fun `concurrent duplicate history insert succeeds only when winner recorded version`() {
         val ds = source()
         val realStore = JdbcJobStore(ds)

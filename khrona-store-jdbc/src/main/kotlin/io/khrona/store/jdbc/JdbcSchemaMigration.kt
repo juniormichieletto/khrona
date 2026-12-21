@@ -50,6 +50,7 @@ internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, tim
         // PostgreSQL serializes DDL and history in one READ COMMITTED transaction. Other engines
         // commit DDL implicitly, so each baseline statement must be replayable.
         conn.autoCommit = dialect !is PostgresDialect
+        var primaryFailure: Throwable? = null
         try {
             if (dialect is PostgresDialect) {
                 if (originalIsolation != Connection.TRANSACTION_READ_COMMITTED) {
@@ -65,14 +66,31 @@ internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, tim
                 applyMigrations(conn, dialect, timeout, migrations)
             }
             if (!conn.autoCommit) conn.commit()
-        } catch (e: Exception) {
-            if (!conn.isClosed && !conn.autoCommit) conn.rollback()
-            throw e
+        } catch (t: Throwable) {
+            primaryFailure = t
+            if (!conn.isClosed && !conn.autoCommit) {
+                runCatching { conn.rollback() }.onFailure { t.addSuppressed(it) }
+            }
+            throw t
         } finally {
             if (!conn.isClosed) {
-                conn.autoCommit = originalAutoCommit
-                if (originalIsolation != null && conn.transactionIsolation != originalIsolation) {
-                    conn.transactionIsolation = originalIsolation
+                val restoreError = runCatching {
+                    conn.autoCommit = originalAutoCommit
+                    if (originalIsolation != null && conn.transactionIsolation != originalIsolation) {
+                        conn.transactionIsolation = originalIsolation
+                    }
+                }.exceptionOrNull()
+                if (restoreError != null) {
+                    migrationLogger.warn(
+                        "Failed to restore JDBC connection state after migration; aborting physical connection",
+                        restoreError
+                    )
+                    runCatching { conn.abort { it.run() } }.onFailure { runCatching { conn.close() } }
+                    if (primaryFailure != null) {
+                        primaryFailure.addSuppressed(restoreError)
+                    } else {
+                        throw restoreError
+                    }
                 }
             }
         }
@@ -80,7 +98,8 @@ internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, tim
 }
 
 private fun withMySqlMigrationLock(conn: Connection, timeout: Int, block: () -> Unit) {
-    val lockName = "SHA2(CONCAT('khrona_schema:', DATABASE()), 256)"
+    // SHA2(..., 256) produces 64 hex chars, matching MySQL's 64-character GET_LOCK name limit.
+    val lockName = "SHA2(CONCAT('khrona_schema:', COALESCE(DATABASE(), '')), 256)"
     var lockAttempted = false
     var lockAcquired = false
     var lockDefinitelyNotHeld = false

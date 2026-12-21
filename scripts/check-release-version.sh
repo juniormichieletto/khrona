@@ -38,6 +38,10 @@ if [ -n "$BAD_README" ]; then
   printf '%s' "$BAD_README" >&2
   exit 1
 fi
+if [ "$README_COUNT" -eq 0 ]; then
+  echo "Error: README.md contains no Khrona artifact version references (expected version $VERSION)" >&2
+  exit 1
+fi
 echo "  [ok] README.md ($README_COUNT artifact references match $VERSION)"
 
 # 3. Validate CHANGELOG.md has a heading for this version

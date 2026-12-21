@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  verify-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +37,42 @@ jobs:
       - name: Verify Coverage Ratchet
         run: python3 .github/scripts/check_coverage.py
 
+  verify-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
       - name: Run End-to-End Ktor Generator Tests
         run: ./gradlew :khrona-ktor:e2eTest --info
+
+  verify-mutation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
 
       - name: Run Pitest Mutation Testing
         run: ./gradlew :khrona-core:pitest :khrona-ktor:pitest :khrona-store-memory:pitest :khrona-store-jdbc:pitest :khrona-observability:pitest --continue --info
@@ -47,7 +81,7 @@ jobs:
         run: python3 .github/scripts/check_mutation_coverage.py
 
   publish:
-    needs: verify
+    needs: [verify-test, verify-e2e, verify-mutation]
     runs-on: ubuntu-latest
     permissions:
       contents: write

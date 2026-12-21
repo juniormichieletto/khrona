@@ -6,7 +6,7 @@ This document defines what Khrona supports as public API from 1.0 onward, the co
 
 | Module | Package | Supported surface |
 | --- | --- | --- |
-| `khrona-core` | `io.khrona.core` | `Scheduler`, `Khrona { }` / `KhronaConfig` / `JobBuilder` / `RetryPolicyBuilder` / `RetentionPolicy`, `JobDefinition`, `JobHandler`, `Trigger` (`CronTrigger`, `IntervalTrigger`, `OneTimeTrigger`), `RetryPolicy`, `ConcurrencyPolicy`, `MisfirePolicy`, `JobExecution`, `ExecutionStatus`, `ExecutionContext`, `ShutdownCheckpointException`, `PayloadCodec`, management / DLQ / reconciliation DTOs, health types, `KhronaObserver` and related observability types, and the `JobStore` SPI. |
+| `khrona-core` | `io.khrona.core` | `Scheduler`, `Khrona { }` / `KhronaConfig` / `JobBuilder` / `RetryPolicyBuilder` / `RetentionPolicy`, `JobDefinition`, `JobHandler`, `Trigger` (`CronTrigger`, `IntervalTrigger`, `OneTimeTrigger`), `RetryPolicy`, `ConcurrencyPolicy`, `MisfirePolicy`, `JobExecution`, `ExecutionStatus`, `ExecutionContext`, `ShutdownCheckpointException`, `PayloadCodec`, `DurationSerializer` / `InstantSerializer` / `UUIDSerializer`, management / DLQ / reconciliation DTOs, health types, `KhronaObserver` and related observability types, and the `JobStore` SPI. |
 | `khrona-core` (test fixtures) | `io.khrona.core.testing` | `JobStoreContract` for custom store verification. |
 | `khrona-ktor` | `io.khrona.ktor` | `KhronaPlugin`, `Khrona`, `Application.installKhrona`, `Application.scheduler`. |
 | `khrona-observability` | `io.khrona.observability` | `MicrometerKhronaObserver`, `OpenTelemetryKhronaObserver`. |
@@ -83,7 +83,7 @@ job("bill") {
 Khrona follows [Semantic Versioning 2.0](https://semver.org/) from 1.0.0:
 
 - **Patch (1.0.x):** bug fixes only; no public API or ABI changes.
-- **Minor (1.x.0):** backward-compatible additions. New `JobStore` methods must ship with a default implementation.
+- **Minor (1.x.0):** backward-compatible additions. New `JobStore` methods must ship with a default implementation, and public `data class` models must preserve existing constructor/`copy` binary signatures (verified by `checkKotlinAbi`).
 - **Major (x.0.0):** may remove deprecated APIs or make breaking SPI changes, with an upgrade guide.
 
 Deprecation lifecycle:
