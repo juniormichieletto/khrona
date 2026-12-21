@@ -94,6 +94,22 @@ class JdbcUpgradeMigrationTest {
     }
 
     @Test
+    fun `newer schema version with gap after baseline is rejected`() = runBlocking {
+        val ds = source()
+        val store = JdbcJobStore(ds)
+        store.migrate()
+        ds.connection.use { c ->
+            c.createStatement().use {
+                it.executeUpdate(
+                    "INSERT INTO khrona_schema_history (version, description, checksum) VALUES (3, 'Future v3', 'abc123')"
+                )
+            }
+        }
+        val error = assertThrows(IllegalStateException::class.java) { runBlocking { store.migrate() } }
+        assertTrue(error.message!!.contains("unexpected version 3"))
+    }
+
+    @Test
     fun `invalid history description is rejected`() = runBlocking {
         val ds = source()
         val store = JdbcJobStore(ds)
@@ -146,7 +162,8 @@ class JdbcUpgradeMigrationTest {
             onExecute: (sql: String, attempt: Int) -> Unit = { _, _ -> },
             onQuery: (sql: String) -> Pair<Boolean, String?> = { false to null },
             onIsolationChanged: (Int) -> Unit = {},
-            onClosed: () -> Unit = {}
+            onClosed: () -> Unit = {},
+            onAborted: () -> Unit = {}
         ): DataSource {
             val attemptsBySql = mutableMapOf<String, Int>()
             var currentIsolation = initialIsolation
@@ -168,7 +185,7 @@ class JdbcUpgradeMigrationTest {
                     }
                     "isClosed" -> closed
                     "commit", "rollback" -> null
-                    "abort" -> { closed = true; onClosed(); null }
+                    "abort" -> { closed = true; onAborted(); onClosed(); null }
                     "close" -> { closed = true; onClosed(); null }
                     "createStatement" -> Proxy.newProxyInstance(
                         Statement::class.java.classLoader,
@@ -324,6 +341,116 @@ class JdbcUpgradeMigrationTest {
                 ).migrate()
             }
         }
+
+        // 3b. Ambiguous MySQL GET_LOCK failure aborts physical connection so lock cannot leak to pool
+        var abortedOnAmbiguousLock = false
+        assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(
+                        onQuery = { sql ->
+                            if (sql.contains("GET_LOCK")) throw SQLException("Read timed out", "08S01")
+                            false to null
+                        },
+                        onAborted = { abortedOnAmbiguousLock = true }
+                    ),
+                    MySqlDialect()
+                ).migrate()
+            }
+        }
+        assertTrue(abortedOnAmbiguousLock, "Ambiguous GET_LOCK failure must abort physical connection")
+
+        // 3c. MySQL timezone restore failure preserves primary migration exception and aborts connection
+        var abortedOnTzRestoreAfterFailure = false
+        val primaryMigrationEx = assertThrows(SQLException::class.java) {
+            runBlocking {
+                val baseDs = mockDataSource(
+                    onExecute = { sql, _ ->
+                        if (sql.startsWith("CREATE TABLE")) throw SQLException("primary DDL failure", "42000", 1234)
+                    },
+                    onQuery = { sql ->
+                        when {
+                            sql.contains("GET_LOCK") -> true to "1"
+                            sql.contains("@@session.time_zone") -> true to "-03:00"
+                            sql.contains("RELEASE_LOCK") -> true to "1"
+                            else -> false to null
+                        }
+                    },
+                    onAborted = { abortedOnTzRestoreAfterFailure = true }
+                )
+                val baseConn = baseDs.connection
+                val failingTzConn = Proxy.newProxyInstance(
+                    Connection::class.java.classLoader,
+                    arrayOf(Connection::class.java)
+                ) { _, m, args ->
+                    if (m.name == "prepareStatement" && (args[0] as String).contains("SET SESSION time_zone")) {
+                        Proxy.newProxyInstance(
+                            PreparedStatement::class.java.classLoader,
+                            arrayOf(PreparedStatement::class.java)
+                        ) { _, pm, _ ->
+                            if (pm.name == "execute") throw SQLException("tz restore failed", "08S01")
+                            null
+                        }
+                    } else {
+                        m.invoke(baseConn, *(args ?: emptyArray()))
+                    }
+                } as Connection
+                val failingTzDs = Proxy.newProxyInstance(
+                    DataSource::class.java.classLoader,
+                    arrayOf(DataSource::class.java)
+                ) { _, m, _ ->
+                    if (m.name == "getConnection") failingTzConn else null
+                } as DataSource
+                JdbcJobStore(failingTzDs, MySqlDialect()).migrate()
+            }
+        }
+        assertTrue(primaryMigrationEx.message!!.contains("primary DDL failure"))
+        assertTrue(primaryMigrationEx.suppressed.any { it.message?.contains("tz restore failed") == true })
+        assertTrue(abortedOnTzRestoreAfterFailure)
+
+        // 3d. MySQL timezone restore failure after successful migration aborts connection and throws
+        var abortedOnTzRestoreAfterSuccess = false
+        val tzRestoreEx = assertThrows(SQLException::class.java) {
+            runBlocking {
+                val baseDs = mockDataSource(
+                    onQuery = { sql ->
+                        when {
+                            sql.contains("GET_LOCK") -> true to "1"
+                            sql.contains("@@session.time_zone") -> true to "-03:00"
+                            sql.contains("RELEASE_LOCK") -> true to "1"
+                            else -> false to null
+                        }
+                    },
+                    onAborted = { abortedOnTzRestoreAfterSuccess = true }
+                )
+                val baseConn = baseDs.connection
+                val failingTzConn = Proxy.newProxyInstance(
+                    Connection::class.java.classLoader,
+                    arrayOf(Connection::class.java)
+                ) { _, m, args ->
+                    if (m.name == "prepareStatement" && (args[0] as String).contains("SET SESSION time_zone")) {
+                        Proxy.newProxyInstance(
+                            PreparedStatement::class.java.classLoader,
+                            arrayOf(PreparedStatement::class.java)
+                        ) { _, pm, _ ->
+                            if (pm.name == "execute") throw SQLException("tz restore after success failed", "08S01")
+                            null
+                        }
+                    } else {
+                        m.invoke(baseConn, *(args ?: emptyArray()))
+                    }
+                } as Connection
+                val failingTzDs = Proxy.newProxyInstance(
+                    DataSource::class.java.classLoader,
+                    arrayOf(DataSource::class.java)
+                ) { _, m, _ ->
+                    if (m.name == "getConnection") failingTzConn else null
+                } as DataSource
+                JdbcJobStore(failingTzDs, MySqlDialect()).migrate()
+            }
+        }
+        assertTrue(tzRestoreEx.message!!.contains("tz restore after success failed"))
+        assertTrue(abortedOnTzRestoreAfterSuccess)
 
         // 4. H2 50000 "object already exists:" retries once; other errors/messages rethrow
         var h2Retries = 0

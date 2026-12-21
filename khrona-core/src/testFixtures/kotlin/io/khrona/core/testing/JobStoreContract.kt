@@ -1244,5 +1244,22 @@ interface JobStoreContract {
                 // Expected
             }
         }
+
+        // completeExecution validates follow-up payload up front even when ownership does not match
+        try {
+            store.completeExecution(
+                id = savedExec.id,
+                status = ExecutionStatus.SUCCESS,
+                workerId = "wrong-worker",
+                nextExecution = JobExecution(
+                    jobId = jobId,
+                    scheduledAt = Instant.now().plusSeconds(60),
+                    payload = Double.NaN
+                )
+            )
+            fail("Expected IllegalArgumentException for invalid nextExecution payload even with mismatched workerId")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
     }
 }

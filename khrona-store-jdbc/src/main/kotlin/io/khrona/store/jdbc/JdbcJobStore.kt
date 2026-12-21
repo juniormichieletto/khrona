@@ -274,6 +274,9 @@ class JdbcJobStore(
         workerId: String?,
         nextExecution: JobExecution?
     ): Boolean = inJdbcContext {
+        if (nextExecution != null) {
+            PayloadCodec.encodeToJsonString(nextExecution.payload)
+        }
         val dialect = getDialect()
         inTransaction { conn ->
             val allowNextExecution = nextExecution != null &&

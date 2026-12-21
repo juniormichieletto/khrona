@@ -81,38 +81,69 @@ internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, tim
 
 private fun withMySqlMigrationLock(conn: Connection, timeout: Int, block: () -> Unit) {
     val lockName = "SHA2(CONCAT('khrona_schema:', DATABASE()), 256)"
+    var lockAttempted = false
     var lockAcquired = false
+    var lockDefinitelyNotHeld = false
     var primaryFailure: Throwable? = null
     try {
-        lockAcquired = conn.queryMigrationString("SELECT GET_LOCK($lockName, $timeout)", timeout) == "1"
+        lockAttempted = true
+        val lockResult = conn.queryMigrationString("SELECT GET_LOCK($lockName, $timeout)", timeout)
+        lockAcquired = lockResult == "1"
+        if (!lockAcquired) {
+            lockDefinitelyNotHeld = true
+        }
         check(lockAcquired) { "Could not acquire Khrona schema migration lock" }
         val timeZone = conn.queryMigrationString("SELECT @@session.time_zone", timeout)
+        var blockFailure: Throwable? = null
         try {
             conn.executeMigrationSql("SET SESSION time_zone = '+00:00'", timeout)
             block()
+        } catch (t: Throwable) {
+            blockFailure = t
+            throw t
         } finally {
-            conn.prepareStatement("SET SESSION time_zone = ?").use {
-                it.queryTimeout = timeout
-                it.setString(1, timeZone)
-                it.execute()
+            if (!conn.isClosed) {
+                val restoreError = runCatching {
+                    conn.prepareStatement("SET SESSION time_zone = ?").use {
+                        it.queryTimeout = timeout
+                        it.setString(1, timeZone)
+                        it.execute()
+                    }
+                }.exceptionOrNull()
+                if (restoreError != null) {
+                    migrationLogger.warn("Failed to restore MySQL session time_zone; aborting physical connection", restoreError)
+                    runCatching { conn.abort { it.run() } }.onFailure { runCatching { conn.close() } }
+                    if (blockFailure != null) {
+                        blockFailure.addSuppressed(restoreError)
+                    } else {
+                        throw restoreError
+                    }
+                }
             }
         }
     } catch (t: Throwable) {
         primaryFailure = t
         throw t
     } finally {
-        if (lockAcquired && !conn.isClosed) {
-            val released = runCatching {
-                conn.queryMigrationString("SELECT RELEASE_LOCK($lockName)", timeout)
-            }.getOrNull()
-            if (released != "1") {
-                migrationLogger.warn("MySQL migration lock release returned '{}'; aborting physical connection", released)
+        if (lockAttempted && !lockDefinitelyNotHeld && !conn.isClosed) {
+            if (!lockAcquired) {
+                // GET_LOCK threw an ambiguous error (e.g. read timeout); abort the physical connection
+                // so a potentially acquired session-level lock cannot leak back into the pool.
+                migrationLogger.warn("MySQL migration lock acquisition failed ambiguously; aborting physical connection")
                 runCatching { conn.abort { it.run() } }.onFailure { runCatching { conn.close() } }
-                val releaseError = IllegalStateException("Failed to release Khrona MySQL schema migration lock (result=$released)")
-                if (primaryFailure != null) {
-                    primaryFailure.addSuppressed(releaseError)
-                } else {
-                    throw releaseError
+            } else {
+                val released = runCatching {
+                    conn.queryMigrationString("SELECT RELEASE_LOCK($lockName)", timeout)
+                }.getOrNull()
+                if (released != "1") {
+                    migrationLogger.warn("MySQL migration lock release returned '{}'; aborting physical connection", released)
+                    runCatching { conn.abort { it.run() } }.onFailure { runCatching { conn.close() } }
+                    val releaseError = IllegalStateException("Failed to release Khrona MySQL schema migration lock (result=$released)")
+                    if (primaryFailure != null) {
+                        primaryFailure.addSuppressed(releaseError)
+                    } else {
+                        throw releaseError
+                    }
                 }
             }
         }
@@ -198,8 +229,8 @@ private fun validateHistory(conn: Connection, migrations: List<SchemaMigration>,
                 val expected = migrations.getOrNull(count)
                 if (expected == null) {
                     // All known migrations (1..migrations.size) matched contiguously.
-                    // Tolerate newer backward-compatible schema versions for rolling upgrades/rollbacks.
-                    check(version > highestSeen) {
+                    // Tolerate contiguous newer backward-compatible schema versions for rolling upgrades/rollbacks.
+                    check(version == highestSeen + 1) {
                         "Invalid Khrona schema history: unexpected version $version"
                     }
                     highestSeen = version

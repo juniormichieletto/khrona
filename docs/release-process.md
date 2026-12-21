@@ -43,25 +43,25 @@ For a new release:
 1. Update the project version in `build.gradle.kts`.
 2. Update all matching README dependency examples when the version changes.
 3. Update `CHANGELOG.md`.
-4. Run the full test suite:
+4. Run the full verification pipeline:
 
    ```bash
-   ./gradlew clean test
+   ./scripts/verify-all.sh --tag vX.Y.Z
    ```
 
 5. Commit the release changes.
-6. Create and push the release tag.
+6. Create and push the release tag (or run `./release.sh`):
 
    ```bash
    git tag -a vX.Y.Z -m "Release vX.Y.Z"
    git push origin main --tags
    ```
 
-The GitHub Actions tag workflow then:
+The GitHub Actions tag workflow (`.github/workflows/publish.yml`) then:
 
-1. Publishes signed Maven artifacts with `./gradlew publishAggregationToCentralPortal`.
-2. Runs `./gradlew jreleaserRelease`.
-3. Creates a GitHub release with generated notes and no attached assets.
+1. Runs the `verify` job on the exact tagged commit (`check-release-version.sh`, `checkKotlinAbi`, `test`, `:khrona-ktor:compatibilityTest`, JaCoCo thresholds + `check_coverage.py`, `:khrona-ktor:e2eTest`, and Pitest + `check_mutation_coverage.py`).
+2. Only after `verify` passes, publishes signed Maven artifacts with `./gradlew publishAggregationToCentralPortal -PreleaseVersion="${GITHUB_REF_NAME#v}"`.
+3. Runs `./gradlew jreleaserRelease` to create a GitHub release with generated notes and no attached assets.
 
 The workflow uses `GITHUB_TOKEN` as `JRELEASER_GITHUB_TOKEN`.
 

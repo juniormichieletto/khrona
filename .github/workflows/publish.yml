@@ -67,7 +67,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Publish with Gradle
-        run: ./gradlew publishAggregationToCentralPortal
+        run: ./gradlew publishAggregationToCentralPortal -PreleaseVersion="${GITHUB_REF_NAME#v}"
         env:
           OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
           OSSRH_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}

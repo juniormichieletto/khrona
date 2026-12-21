@@ -22,15 +22,22 @@ if [ -n "$TAG" ]; then
   echo "  [ok] Tag $TAG matches build.gradle.kts ($VERSION)"
 fi
 
-# 2. Validate README.md artifact version references match
-BAD_README=$(grep -nE 'io\.github\.juniormichieletto:khrona-[a-z-]+:[0-9A-Za-z._-]+' README.md \
-  | grep -v ":${VERSION}\"" || true)
+# 2. Validate README.md artifact version references match (exact per-occurrence check)
+BAD_README=""
+README_COUNT=0
+while IFS= read -r match; do
+  [ -z "$match" ] && continue
+  README_COUNT=$((README_COUNT + 1))
+  MATCH_VER="${match##*:}"
+  if [ "$MATCH_VER" != "$VERSION" ]; then
+    BAD_README="${BAD_README}${match}"$'\n'
+  fi
+done < <(grep -noE 'io\.github\.juniormichieletto:khrona-[a-z-]+:[0-9A-Za-z._-]+' README.md || true)
 if [ -n "$BAD_README" ]; then
   echo "Error: README.md contains Khrona artifact versions that do not match $VERSION:" >&2
-  echo "$BAD_README" >&2
+  printf '%s' "$BAD_README" >&2
   exit 1
 fi
-README_COUNT=$(grep -cE 'io\.github\.juniormichieletto:khrona-[a-z-]+:' README.md || true)
 echo "  [ok] README.md ($README_COUNT artifact references match $VERSION)"
 
 # 3. Validate CHANGELOG.md has a heading for this version
