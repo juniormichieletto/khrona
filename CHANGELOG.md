@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Breaking Changes (Upgrading from `0.7.0`)
+- **`MemoryJobStore` payload normalization:** `MemoryJobStore` now validates and normalizes payloads via `PayloadCodec` identically to `JdbcJobStore` and `RedisJobStore`:
+  - `Byte`/`Short`/`Int` normalize to `Long`; `Float` normalizes to `Double`.
+  - `Iterable` (including `Set`) becomes an unmodifiable `List<Any?>`; `Map<String, *>` becomes an unmodifiable `Map<String, Any?>`.
+  - Non-finite numbers (`NaN`, `Infinity`), `BigDecimal`/`BigInteger`, cyclic references, excessive nesting (`> 64`), non-`String` map keys, and arbitrary runtime objects now fail fast with `IllegalArgumentException`.
+  - **Before:** `val count = payload as Int` (or `map["count"] as Int`).
+  - **After:** `val count = (map["count"] as Number).toInt()` or use `@Serializable` classes with `PayloadCodec.toPayload(...)` and `ExecutionContext.decodePayload<MyPayload>()`.
+- **`HikariCP` removed from `khrona-store-jdbc` runtime dependencies:** Supply any `javax.sql.DataSource` explicitly in your application dependencies (e.g. `implementation("com.zaxxer:HikariCP:6.2.1")`).
+- **Encapsulation & dependency boundaries:** `HandlerRegistry` is now `internal`; `cron-utils` is now `implementation` in `khrona-core`; `ktor-server-core` (`khrona-ktor`) and `lettuce-core` (`khrona-store-redis`) are declared as `api`.
+
+### Added
+- **API-1 (Stable API & SPI):** Shared `PayloadCodec` (`normalize`, `encodeToJsonString`, `decodeFromJsonString`, `toPayload`, `fromPayload`), `ExecutionContext.decodePayload`, Kotlin ABI validation (`checkKotlinAbi` + checked-in `*/api/*.api` dumps), `:khrona-ktor:compatibilityTest`, and `docs/api-and-compatibility.md`.
+- **UPG-1 (Safe Upgrades):** Immutable V1 baseline migration (`khrona/migrations/V1__baseline.sql`), `khrona_schema_history` tracking with SHA-256 checksum & baseline column validation, PostgreSQL `READ COMMITTED` advisory lock, MySQL session lock/UTC conversion, newer-schema-version tolerance, and `docs/upgrades.md`.
+- **REL-1 (Release & Support Discipline):** Test/ABI/coverage/E2E/mutation-gated `.github/workflows/publish.yml`, `scripts/check-release-version.sh`, `scripts/verify-all.sh`, `SECURITY.md`, `.github/dependabot.yml`, `docs/support-matrix.md`, and `.agents/skills/khrona-verify/SKILL.md`.
+
 ## [0.7.0] - 2026-11-16
 
 ### Added

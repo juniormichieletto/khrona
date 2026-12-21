@@ -1,11 +1,21 @@
 package io.khrona.store.jdbc
 
+import org.slf4j.LoggerFactory
 import java.security.MessageDigest
 import java.sql.Connection
 import java.sql.SQLException
 import javax.sql.DataSource
 
-private data class SchemaMigration(val version: Int, val description: String, val statements: List<String>) {
+private val migrationLogger = LoggerFactory.getLogger("io.khrona.store.jdbc.JdbcSchemaMigration")
+
+private data class SchemaMigration(
+    val version: Int,
+    val description: String,
+    val statements: List<String>,
+    val mysqlExtras: List<String> = emptyList()
+) {
+    // Checksum is derived solely from the immutable versioned SQL resource so it stays
+    // identical across all database engines and immune to dialect-specific conversion tweaks.
     val checksum: String = MessageDigest.getInstance("SHA-256")
         .digest(statements.joinToString(";\n").toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
@@ -21,21 +31,30 @@ private val mysqlBaselineConversions = listOf(
     "ALTER TABLE khrona_jobs MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)"
 )
 
+private val baselineValidationQueries = listOf(
+    "SELECT id, definition_json, created_at FROM khrona_jobs WHERE 1 = 0",
+    "SELECT id, job_id, status, scheduled_at, started_at, completed_at, claimed_at, claimed_by, expires_at, attempt, error, payload_json, lock_key, correlation_id, created_at FROM khrona_executions WHERE 1 = 0"
+)
+
 internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, timeout: Int) {
-    val baseline = JdbcJobStore::class.java.getResource("/khrona_schema.sql")?.readText()
-        ?: error("Schema file not found")
+    val baseline = JdbcJobStore::class.java.getResource("/khrona/migrations/V1__baseline.sql")?.readText()
+        ?: error("Frozen V1 baseline migration resource not found")
     val statements = baseline.split(';').map(String::trim).filter(String::isNotEmpty)
     val migrations = listOf(
-        SchemaMigration(1, "Baseline schema", statements + mysqlBaselineConversions)
+        SchemaMigration(1, "Baseline schema", statements, mysqlBaselineConversions)
     )
 
     dataSource.connection.use { conn ->
         val originalAutoCommit = conn.autoCommit
-        // PostgreSQL serializes DDL and history in one transaction. Other engines
+        val originalIsolation = if (dialect is PostgresDialect) conn.transactionIsolation else null
+        // PostgreSQL serializes DDL and history in one READ COMMITTED transaction. Other engines
         // commit DDL implicitly, so each baseline statement must be replayable.
         conn.autoCommit = dialect !is PostgresDialect
         try {
             if (dialect is PostgresDialect) {
+                if (originalIsolation != Connection.TRANSACTION_READ_COMMITTED) {
+                    conn.transactionIsolation = Connection.TRANSACTION_READ_COMMITTED
+                }
                 conn.executeMigrationSql("SELECT pg_advisory_xact_lock(180244081, 1)", timeout)
             }
             if (dialect is MySqlDialect) {
@@ -50,17 +69,23 @@ internal fun migrateJdbcSchema(dataSource: DataSource, dialect: JdbcDialect, tim
             if (!conn.isClosed && !conn.autoCommit) conn.rollback()
             throw e
         } finally {
-            if (!conn.isClosed) conn.autoCommit = originalAutoCommit
+            if (!conn.isClosed) {
+                conn.autoCommit = originalAutoCommit
+                if (originalIsolation != null && conn.transactionIsolation != originalIsolation) {
+                    conn.transactionIsolation = originalIsolation
+                }
+            }
         }
     }
 }
 
 private fun withMySqlMigrationLock(conn: Connection, timeout: Int, block: () -> Unit) {
     val lockName = "SHA2(CONCAT('khrona_schema:', DATABASE()), 256)"
-    check(conn.queryMigrationString("SELECT GET_LOCK($lockName, $timeout)", timeout) == "1") {
-        "Could not acquire Khrona schema migration lock"
-    }
+    var lockAcquired = false
+    var primaryFailure: Throwable? = null
     try {
+        lockAcquired = conn.queryMigrationString("SELECT GET_LOCK($lockName, $timeout)", timeout) == "1"
+        check(lockAcquired) { "Could not acquire Khrona schema migration lock" }
         val timeZone = conn.queryMigrationString("SELECT @@session.time_zone", timeout)
         try {
             conn.executeMigrationSql("SET SESSION time_zone = '+00:00'", timeout)
@@ -72,8 +97,25 @@ private fun withMySqlMigrationLock(conn: Connection, timeout: Int, block: () -> 
                 it.execute()
             }
         }
+    } catch (t: Throwable) {
+        primaryFailure = t
+        throw t
     } finally {
-        conn.queryMigrationString("SELECT RELEASE_LOCK($lockName)", timeout)
+        if (lockAcquired && !conn.isClosed) {
+            val released = runCatching {
+                conn.queryMigrationString("SELECT RELEASE_LOCK($lockName)", timeout)
+            }.getOrNull()
+            if (released != "1") {
+                migrationLogger.warn("MySQL migration lock release returned '{}'; aborting physical connection", released)
+                runCatching { conn.abort { it.run() } }.onFailure { runCatching { conn.close() } }
+                val releaseError = IllegalStateException("Failed to release Khrona MySQL schema migration lock (result=$released)")
+                if (primaryFailure != null) {
+                    primaryFailure.addSuppressed(releaseError)
+                } else {
+                    throw releaseError
+                }
+            }
+        }
     }
 }
 
@@ -99,11 +141,15 @@ private fun applyMigrations(conn: Connection, dialect: JdbcDialect, timeout: Int
     val applied = validateHistory(conn, migrations, timeout)
     for (migration in migrations.drop(applied)) {
         for (statement in migration.statements) {
-            if (statement in mysqlBaselineConversions && dialect !is MySqlDialect) continue
-            conn.executeReplayableDdl(
-                if (statement in mysqlBaselineConversions) statement else adaptSql(statement, dialect),
-                dialect, timeout
-            )
+            conn.executeReplayableDdl(adaptSql(statement, dialect), dialect, timeout)
+        }
+        if (dialect is MySqlDialect) {
+            for (statement in migration.mysqlExtras) {
+                conn.executeReplayableDdl(statement, dialect, timeout)
+            }
+        }
+        if (migration.version == 1) {
+            verifyBaselineSchema(conn, timeout)
         }
         try {
             conn.prepareStatement(
@@ -125,15 +171,41 @@ private fun applyMigrations(conn: Connection, dialect: JdbcDialect, timeout: Int
     }
 }
 
+private fun verifyBaselineSchema(conn: Connection, timeout: Int) {
+    for (query in baselineValidationQueries) {
+        try {
+            conn.createStatement().use { stmt ->
+                stmt.queryTimeout = timeout
+                stmt.executeQuery(query).use { /* metadata validation only */ }
+            }
+        } catch (e: SQLException) {
+            throw IllegalStateException(
+                "Incompatible existing Khrona schema failed baseline validation ($query): ${e.message}",
+                e
+            )
+        }
+    }
+}
+
 private fun validateHistory(conn: Connection, migrations: List<SchemaMigration>, timeout: Int): Int =
     conn.createStatement().use { stmt ->
         stmt.queryTimeout = timeout
         stmt.executeQuery("SELECT version, description, checksum FROM khrona_schema_history ORDER BY version").use { rs ->
             var count = 0
+            var highestSeen = 0
             while (rs.next()) {
                 val version = rs.getInt("version")
                 val expected = migrations.getOrNull(count)
-                check(expected != null && expected.version == version) {
+                if (expected == null) {
+                    // All known migrations (1..migrations.size) matched contiguously.
+                    // Tolerate newer backward-compatible schema versions for rolling upgrades/rollbacks.
+                    check(version > highestSeen) {
+                        "Invalid Khrona schema history: unexpected version $version"
+                    }
+                    highestSeen = version
+                    continue
+                }
+                check(expected.version == version) {
                     "Invalid Khrona schema history: unexpected version $version"
                 }
                 check(expected.checksum == rs.getString("checksum")) {
@@ -142,7 +214,15 @@ private fun validateHistory(conn: Connection, migrations: List<SchemaMigration>,
                 check(expected.description == rs.getString("description")) {
                     "Invalid Khrona schema migration description for version $version"
                 }
+                highestSeen = version
                 count++
+            }
+            if (highestSeen > migrations.size) {
+                migrationLogger.warn(
+                    "Database schema version {} is newer than this binary's latest known migration {}; skipping migrations",
+                    highestSeen,
+                    migrations.size
+                )
             }
             count
         }

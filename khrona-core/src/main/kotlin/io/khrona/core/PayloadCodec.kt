@@ -14,6 +14,7 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.serializer
 import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Portable JSON-compatible payload codec shared across `MemoryJobStore`, `JdbcJobStore`, and `RedisJobStore`.
@@ -34,6 +35,8 @@ import java.util.Collections
  */
 object PayloadCodec {
 
+    private const val MAX_NESTING_DEPTH = 64
+
     /**
      * Default [Json] configuration for typed `@Serializable` payload conversion:
      * `ignoreUnknownKeys = true` (old nodes tolerate newly added fields during rolling deploys)
@@ -49,11 +52,11 @@ object PayloadCodec {
      * deeply unmodifiable runtime representation.
      *
      * @throws IllegalArgumentException if [payload] contains non-finite numbers, non-[String] map keys,
-     * or unsupported object types.
+     * cyclic references, excessive nesting, or unsupported object types.
      */
     fun normalize(payload: Any?): Any? {
         if (payload == null) return null
-        return toJsonElement(payload, "$").toCanonicalValue()
+        return toJsonElement(payload, "$", 0, IdentityHashMap()).toCanonicalValue("$", strict = true, depth = 0)
     }
 
     /**
@@ -63,11 +66,15 @@ object PayloadCodec {
      */
     fun encodeToJsonString(payload: Any?): String? {
         if (payload == null) return null
-        return DEFAULT_JSON.encodeToString(JsonElement.serializer(), toJsonElement(payload, "$"))
+        return DEFAULT_JSON.encodeToString(JsonElement.serializer(), toJsonElement(payload, "$", 0, IdentityHashMap()))
     }
 
     /**
      * Decodes a persisted [payloadJson] string into its canonical runtime representation.
+     *
+     * Out-of-range integers (outside signed 64-bit [Long]) and overflow floating-point literals
+     * already present in persisted JSON are preserved as their raw [String] content rather than
+     * silently losing precision.
      *
      * @throws IllegalStateException if [payloadJson] is malformed JSON.
      */
@@ -77,7 +84,7 @@ object PayloadCodec {
         } catch (e: Exception) {
             throw IllegalStateException("Failed to parse persisted payload JSON", e)
         }
-        return element.toCanonicalValue()
+        return element.toCanonicalValue("$", strict = false, depth = 0)
     }
 
     /**
@@ -85,13 +92,13 @@ object PayloadCodec {
      * using [serializer] and [json].
      *
      * @throws IllegalArgumentException if the serialized JSON contains integers outside signed 64-bit
-     * [Long] range (e.g. `ULong > Long.MAX_VALUE`) or non-finite floating-point values.
+     * [Long] range (e.g. `ULong > Long.MAX_VALUE`), non-finite floating-point values, or excessive nesting.
      */
     fun <T> toPayload(
         value: T,
         serializer: SerializationStrategy<T>,
         json: Json = DEFAULT_JSON
-    ): Any? = json.encodeToJsonElement(serializer, value).toValidatedCanonicalValue("$")
+    ): Any? = json.encodeToJsonElement(serializer, value).toCanonicalValue("$", strict = true, depth = 0)
 
     /**
      * Converts a `@Serializable` [value] into Khrona's canonical JSON-compatible payload representation.
@@ -112,7 +119,7 @@ object PayloadCodec {
         deserializer: DeserializationStrategy<T>,
         json: Json = DEFAULT_JSON
     ): T {
-        val element = toJsonElement(payload, "$")
+        val element = toJsonElement(payload, "$", 0, IdentityHashMap())
         return try {
             json.decodeFromJsonElement(deserializer, element)
         } catch (e: SerializationException) {
@@ -131,7 +138,15 @@ object PayloadCodec {
         json: Json = DEFAULT_JSON
     ): T = fromPayload(payload, serializer<T>(), json)
 
-    private fun toJsonElement(value: Any?, path: String): JsonElement {
+    private fun toJsonElement(
+        value: Any?,
+        path: String,
+        depth: Int,
+        active: IdentityHashMap<Any, Boolean>
+    ): JsonElement {
+        if (depth > MAX_NESTING_DEPTH) {
+            throw IllegalArgumentException("Payload nesting depth exceeds maximum ($MAX_NESTING_DEPTH) at $path")
+        }
         return when (value) {
             null -> JsonNull
             is Boolean -> JsonPrimitive(value)
@@ -144,7 +159,7 @@ object PayloadCodec {
                 if (!value.isFinite()) {
                     throw IllegalArgumentException("Unsupported numeric value at $path: $value")
                 }
-                JsonPrimitive(value.toDouble())
+                JsonPrimitive(value)
             }
             is Double -> {
                 if (!value.isFinite()) {
@@ -153,27 +168,44 @@ object PayloadCodec {
                 JsonPrimitive(value)
             }
             is Map<*, *> -> {
-                val mapped = LinkedHashMap<String, JsonElement>(value.size)
-                for ((rawKey, rawVal) in value) {
-                    val key = rawKey as? String
-                        ?: throw IllegalArgumentException(
-                            "Unsupported map key type at $path: ${rawKey?.javaClass?.name ?: "null"} (only String keys are supported)"
-                        )
-                    mapped[key] = toJsonElement(rawVal, "$path.$key")
+                if (active.put(value, true) != null) {
+                    throw IllegalArgumentException("Cyclic payload reference detected at $path")
                 }
-                JsonObject(mapped)
+                try {
+                    val mapped = LinkedHashMap<String, JsonElement>(value.size)
+                    for ((rawKey, rawVal) in value) {
+                        val key = rawKey as? String
+                            ?: throw IllegalArgumentException(
+                                "Unsupported map key type at $path: ${rawKey?.javaClass?.name ?: "null"} (only String keys are supported)"
+                            )
+                        mapped[key] = toJsonElement(rawVal, "$path.$key", depth + 1, active)
+                    }
+                    JsonObject(mapped)
+                } finally {
+                    active.remove(value)
+                }
             }
             is Iterable<*> -> {
-                val list = value.mapIndexed { index, element ->
-                    toJsonElement(element, "$path[$index]")
+                if (active.put(value, true) != null) {
+                    throw IllegalArgumentException("Cyclic payload reference detected at $path")
                 }
-                JsonArray(list)
+                try {
+                    val list = value.mapIndexed { index, element ->
+                        toJsonElement(element, "$path[$index]", depth + 1, active)
+                    }
+                    JsonArray(list)
+                } finally {
+                    active.remove(value)
+                }
             }
             else -> throw IllegalArgumentException("Unsupported payload type at $path: ${value.javaClass.name}")
         }
     }
 
-    private fun JsonElement.toValidatedCanonicalValue(path: String): Any? {
+    private fun JsonElement.toCanonicalValue(path: String, strict: Boolean, depth: Int): Any? {
+        if (strict && depth > MAX_NESTING_DEPTH) {
+            throw IllegalArgumentException("Payload nesting depth exceeds maximum ($MAX_NESTING_DEPTH) at $path")
+        }
         return when (this) {
             JsonNull -> null
             is JsonPrimitive -> {
@@ -182,26 +214,32 @@ object PayloadCodec {
                 } else {
                     booleanOrNull ?: longOrNull ?: run {
                         if (isIntegerLiteral(content)) {
-                            throw IllegalArgumentException(
-                                "Unsupported integer value outside 64-bit signed Long range at $path: $content (serialize large integers as String)"
-                            )
+                            if (strict) {
+                                throw IllegalArgumentException(
+                                    "Unsupported integer value outside 64-bit signed Long range at $path: $content (serialize large integers as String)"
+                                )
+                            }
+                            return content
                         }
-                        doubleOrNull?.takeIf { it.isFinite() }
-                            ?: throw IllegalArgumentException("Unsupported numeric value at $path: $content")
+                        doubleOrNull?.takeIf { it.isFinite() } ?: if (strict) {
+                            throw IllegalArgumentException("Unsupported numeric value at $path: $content")
+                        } else {
+                            content
+                        }
                     }
                 }
             }
             is JsonObject -> {
                 val result = LinkedHashMap<String, Any?>(size)
                 for ((key, value) in entries) {
-                    result[key] = value.toValidatedCanonicalValue("$path.$key")
+                    result[key] = value.toCanonicalValue("$path.$key", strict, depth + 1)
                 }
                 Collections.unmodifiableMap(result)
             }
             is JsonArray -> {
                 val result = ArrayList<Any?>(size)
                 for (index in indices) {
-                    result.add(this[index].toValidatedCanonicalValue("$path[$index]"))
+                    result.add(this[index].toCanonicalValue("$path[$index]", strict, depth + 1))
                 }
                 Collections.unmodifiableList(result)
             }
@@ -216,32 +254,5 @@ object PayloadCodec {
             if (raw[i] !in '0'..'9') return false
         }
         return true
-    }
-
-    private fun JsonElement.toCanonicalValue(): Any? {
-        return when (this) {
-            JsonNull -> null
-            is JsonPrimitive -> {
-                if (isString) {
-                    content
-                } else {
-                    booleanOrNull ?: longOrNull ?: doubleOrNull?.takeIf { it.isFinite() } ?: content
-                }
-            }
-            is JsonObject -> {
-                val result = LinkedHashMap<String, Any?>(size)
-                for ((key, value) in entries) {
-                    result[key] = value.toCanonicalValue()
-                }
-                Collections.unmodifiableMap(result)
-            }
-            is JsonArray -> {
-                val result = ArrayList<Any?>(size)
-                for (element in this) {
-                    result.add(element.toCanonicalValue())
-                }
-                Collections.unmodifiableList(result)
-            }
-        }
     }
 }

@@ -9,20 +9,35 @@ markers are preserved.
 
 ## Migration history and concurrent startup
 
+V1 is loaded from the frozen resource `khrona-store-jdbc/src/main/resources/khrona/migrations/V1__baseline.sql`
+(which lives under a Khrona-specific namespace so Flyway's default `db/migration` scan never collides with host-app migrations).
 The `khrona_schema_history` table records each successfully applied version,
-description, SHA-256 checksum of its ordered SQL plan, and application time.
-Versions are immutable. Add a new ordered migration for subsequent schema
-changes. Startup validates the history before applying pending migrations,
-and rejects an unknown version, gap, changed description or checksum mismatch.
+description, SHA-256 checksum of its immutable SQL plan, and application time.
+Versions are immutable. Add a new ordered migration file (`V2__...`) for subsequent schema
+changes. Before certifying V1 on a pre-existing database, startup verifies that all required
+tables and columns exist (preventing incomplete legacy tables from being stamped as V1).
+Startup validates all known versions strictly before applying pending migrations, rejecting
+version gaps, changed descriptions, or checksum mismatches. If the database already contains
+a newer schema version beyond what the current binary knows (for example during a rollback or
+rolling upgrade), startup logs a warning and skips applying migrations rather than crashing.
 Repeated startup leaves completed migration records intact.
 
-PostgreSQL uses a transaction-scoped advisory lock for DDL and history writes.
-MySQL uses a database-specific session named lock, released after migration.
+PostgreSQL sets `READ COMMITTED` transaction isolation (restoring the original isolation afterward)
+and acquires a transaction-scoped advisory lock for DDL and history writes.
+MySQL uses a database-specific session named lock (`GET_LOCK`/`RELEASE_LOCK`), aborting the
+physical connection (`Connection.abort`) and failing fast if lock release fails so a pooled connection never leaks the lock.
 Oracle and H2 can implicitly commit DDL. V1 therefore uses replayable schema
 creation and a unique history version, with concurrent duplicate records
 accepted only after validating the winning history. A partial V1 can be
 retried after resolving the cause of failure. Future migrations must define
 their own concurrency and partial-failure behavior before release.
+
+### Externally managed schemas (Flyway / Liquibase)
+
+If your application manages Khrona tables via Flyway or Liquibase, apply the versioned SQL files
+under `khrona-store-jdbc/src/main/resources/khrona/migrations/` (starting with `V1__baseline.sql`,
+adapting `TEXT` → `CLOB` on Oracle and `TIMESTAMP` → `DATETIME(6)` on MySQL) and skip
+`store.migrate()` at startup. Runtime `JdbcJobStore` operations do not require `khrona_schema_history`.
 
 ## Preparing an upgrade
 

@@ -27,7 +27,9 @@ jobs:
         run: chmod +x gradlew scripts/check-release-version.sh
 
       - name: Verify Tag & Version Consistency
-        run: ./scripts/check-release-version.sh "${{ github.ref_name }}"
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ./scripts/check-release-version.sh "$TAG"
 
       - name: Verify ABI, Tests, Compatibility & Coverage
         run: ./gradlew checkKotlinAbi test :khrona-ktor:compatibilityTest jacocoTestReport jacocoRootReport jacocoTestCoverageVerification jacocoRootCoverageVerification --info
@@ -37,6 +39,12 @@ jobs:
 
       - name: Run End-to-End Ktor Generator Tests
         run: ./gradlew :khrona-ktor:e2eTest --info
+
+      - name: Run Pitest Mutation Testing
+        run: ./gradlew :khrona-core:pitest :khrona-ktor:pitest :khrona-store-memory:pitest :khrona-store-jdbc:pitest :khrona-observability:pitest --continue --info
+
+      - name: Verify Mutation Threshold
+        run: python3 .github/scripts/check_mutation_coverage.py
 
   publish:
     needs: verify

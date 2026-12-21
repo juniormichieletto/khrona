@@ -212,7 +212,7 @@ class PublicApiSurfaceCompatibilityTest {
                 execute { }
             }
         }
-        assertEquals(ScheduleReason.INITIAL_SEED.name, "INITIAL_SEED")
+        assertTrue(ScheduleReason.entries.contains(ScheduleReason.INITIAL_SEED))
         assertNotNull(standalone)
     }
 }

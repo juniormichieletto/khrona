@@ -150,12 +150,14 @@ class PayloadCodecTest {
         assertThrows(IllegalArgumentException::class.java) {
             PayloadCodec.normalize(customNumber)
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        val badKeyEx = assertThrows(IllegalArgumentException::class.java) {
             PayloadCodec.normalize(mapOf(123 to "bad-key"))
         }
-        assertThrows(IllegalArgumentException::class.java) {
+        assertTrue(badKeyEx.message!!.contains("Integer"))
+        val nullKeyEx = assertThrows(IllegalArgumentException::class.java) {
             PayloadCodec.normalize(mapOf<Any?, Any?>(null to "null-key"))
         }
+        assertTrue(nullKeyEx.message!!.contains("null"))
         val nestedErr = assertThrows(IllegalArgumentException::class.java) {
             PayloadCodec.encodeToJsonString(mapOf("nested" to listOf("ok", Date())))
         }
@@ -254,12 +256,81 @@ class PayloadCodecTest {
         }
         // Finite Double, Boolean, null, and nested List round-trip through toPayload validation
         assertEquals(mapOf("score" to 12.5), PayloadCodec.toPayload(FloatPayload(12.5)))
-        assertEquals(listOf(null, true, 1.5), PayloadCodec.toPayload(listOf<Double?>(null, 1.5)).let {
-            listOf((it as List<*>)[0], true, it[1])
-        })
+        assertEquals(listOf(null, 1.5), PayloadCodec.toPayload(listOf<Double?>(null, 1.5)))
         assertThrows(IllegalArgumentException::class.java) {
             PayloadCodec.toPayload(listOf(ULong.MAX_VALUE))
         }
+    }
+
+    @Test
+    fun `canonicalizes floats consistently preserves out-of-range persisted integers and guards cycles and depth`() {
+        // Float decimal canonicalization matches typed serialization (no binary-float noise)
+        assertEquals(0.1, PayloadCodec.normalize(0.1f))
+        assertEquals(mapOf("score" to 0.1), PayloadCodec.toPayload(FloatPayload(0.1f.toString().toDouble())))
+
+        // Persisted out-of-range positive and negative integers are preserved losslessly as String on legacy read
+        assertEquals("9223372036854775808", PayloadCodec.decodeFromJsonString("9223372036854775808"))
+        assertEquals("-9223372036854775809", PayloadCodec.decodeFromJsonString("-9223372036854775809"))
+        assertEquals("1e500", PayloadCodec.decodeFromJsonString("1e500"))
+
+        // Non-cyclic shared references (DAG) are allowed
+        val shared = mapOf("k" to 1)
+        val dag = mapOf("a" to shared, "b" to shared)
+        assertEquals(mapOf("a" to mapOf("k" to 1L), "b" to mapOf("k" to 1L)), PayloadCodec.normalize(dag))
+
+        // Cyclic map and cyclic list fail fast with IllegalArgumentException
+        val cyclicMap = mutableMapOf<String, Any?>()
+        cyclicMap["self"] = cyclicMap
+        val mapCycleEx = assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(cyclicMap)
+        }
+        assertTrue(mapCycleEx.message!!.contains("Cyclic"))
+
+        val cyclicList = mutableListOf<Any?>()
+        cyclicList.add(cyclicList)
+        val listCycleEx = assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(cyclicList)
+        }
+        assertTrue(listCycleEx.message!!.contains("Cyclic"))
+
+        // Exact max nesting depth (64) succeeds on both map and list paths, while 65 fails fast
+        var maxDepthMap: Any = "leaf"
+        repeat(64) { maxDepthMap = mapOf("n" to maxDepthMap) }
+        assertNotNull(PayloadCodec.normalize(maxDepthMap))
+
+        var maxDepthList: Any = "leaf"
+        repeat(64) { maxDepthList = listOf(maxDepthList) }
+        assertNotNull(PayloadCodec.normalize(maxDepthList))
+
+        val maxDepthJsonObj = "{\"n\":".repeat(64) + "1" + "}".repeat(64)
+        assertNotNull(PayloadCodec.toPayload(Json.parseToJsonElement(maxDepthJsonObj), kotlinx.serialization.json.JsonElement.serializer()))
+        val overDepthJsonObj = "{\"n\":".repeat(65) + "1" + "}".repeat(65)
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.toPayload(Json.parseToJsonElement(overDepthJsonObj), kotlinx.serialization.json.JsonElement.serializer())
+        }
+
+        val maxDepthJsonArr = "[".repeat(64) + "1" + "]".repeat(64)
+        assertNotNull(PayloadCodec.toPayload(Json.parseToJsonElement(maxDepthJsonArr), kotlinx.serialization.json.JsonElement.serializer()))
+        val overDepthJsonArr = "[".repeat(65) + "1" + "]".repeat(65)
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.toPayload(Json.parseToJsonElement(overDepthJsonArr), kotlinx.serialization.json.JsonElement.serializer())
+        }
+
+        var deepMap: Any = "leaf"
+        repeat(65) { deepMap = mapOf("n" to deepMap) }
+        val deepEx = assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(deepMap)
+        }
+        assertTrue(deepEx.message!!.contains("depth"))
+
+        var deepList: Any = "leaf"
+        repeat(65) { deepList = listOf(deepList) }
+        assertThrows(IllegalArgumentException::class.java) {
+            PayloadCodec.normalize(deepList)
+        }
+
+        val deepJson = "[".repeat(66) + "1" + "]".repeat(66)
+        assertNotNull(PayloadCodec.decodeFromJsonString(deepJson))
     }
 
     @Test

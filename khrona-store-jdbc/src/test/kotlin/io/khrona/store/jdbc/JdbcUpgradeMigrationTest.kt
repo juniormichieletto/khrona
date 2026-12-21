@@ -5,24 +5,33 @@ import kotlinx.coroutines.*
 import org.h2.jdbcx.JdbcDataSource
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Proxy
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.SQLException
+import java.sql.Statement
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import javax.sql.DataSource
 
 class JdbcUpgradeMigrationTest {
+    private val expectedV1Checksum = "a88b876543aefe0cb007de00a16ca135c52e574775d219ce9f9fca96d67a66a0"
+
     private fun source() = JdbcDataSource().apply {
         setURL("jdbc:h2:mem:${UUID.randomUUID()};DB_CLOSE_DELAY=-1")
         user = "sa"
     }
 
     @Test
-    fun `fresh migration records history once`() = runBlocking {
+    fun `fresh migration records immutable V1 checksum once`() = runBlocking {
         val ds = source()
         val store = JdbcJobStore(ds)
         store.migrate()
         val before = history(ds)
         assertEquals(listOf(1), before.map { it.first })
+        assertEquals(expectedV1Checksum, before.single().second)
         store.migrate()
         assertEquals(before, history(ds))
     }
@@ -37,7 +46,7 @@ class JdbcUpgradeMigrationTest {
     }
 
     @Test
-    fun `invalid history is rejected`() = runBlocking {
+    fun `invalid history checksum is rejected`() = runBlocking {
         val ds = source()
         val store = JdbcJobStore(ds)
         store.migrate()
@@ -56,7 +65,7 @@ class JdbcUpgradeMigrationTest {
     }
 
     @Test
-    fun `unknown history version is rejected`() = runBlocking {
+    fun `history gap without baseline version is rejected`() = runBlocking {
         val ds = source()
         val store = JdbcJobStore(ds)
         store.migrate()
@@ -65,6 +74,23 @@ class JdbcUpgradeMigrationTest {
         }
         val error = assertThrows(IllegalStateException::class.java) { runBlocking { store.migrate() } }
         assertTrue(error.message!!.contains("unexpected version 2"))
+    }
+
+    @Test
+    fun `newer backward-compatible schema version is tolerated after valid baseline`() = runBlocking {
+        val ds = source()
+        val store = JdbcJobStore(ds)
+        store.migrate()
+        ds.connection.use { c ->
+            c.createStatement().use {
+                it.executeUpdate(
+                    "INSERT INTO khrona_schema_history (version, description, checksum) VALUES (2, 'Future v2', 'abc123')"
+                )
+            }
+        }
+        // Should log warning and succeed without modifying history
+        store.migrate()
+        assertEquals(listOf(1, 2), history(ds).map { it.first })
     }
 
     @Test
@@ -80,146 +106,260 @@ class JdbcUpgradeMigrationTest {
     }
 
     @Test
-    fun `replayable DDL tolerates only expected duplicate-object errors per dialect`() {
-        val method = Class.forName("io.khrona.store.jdbc.JdbcSchemaMigrationKt").getDeclaredMethod(
-            "executeReplayableDdl",
-            java.sql.Connection::class.java,
-            String::class.java,
-            JdbcDialect::class.java,
-            Int::class.javaPrimitiveType
-        ).apply { isAccessible = true }
-
-        fun invoke(conn: java.sql.Connection, sql: String, dialect: JdbcDialect) {
-            try {
-                method.invoke(null, conn, sql, dialect, 5)
-            } catch (e: java.lang.reflect.InvocationTargetException) {
-                throw e.cause!!
+    fun `incompatible pre-existing schema missing correlation_id fails fast without stamping V1`() = runBlocking {
+        val ds = source()
+        ds.connection.use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("CREATE TABLE khrona_jobs (id VARCHAR(255) PRIMARY KEY, definition_json TEXT, created_at TIMESTAMP)")
+                stmt.execute(
+                    """
+                    CREATE TABLE khrona_executions (
+                        id VARCHAR(36) PRIMARY KEY,
+                        job_id VARCHAR(255) NOT NULL,
+                        status VARCHAR(50) NOT NULL,
+                        scheduled_at TIMESTAMP NOT NULL,
+                        started_at TIMESTAMP,
+                        completed_at TIMESTAMP,
+                        claimed_at TIMESTAMP,
+                        claimed_by VARCHAR(255),
+                        expires_at TIMESTAMP,
+                        attempt INT DEFAULT 0,
+                        error TEXT,
+                        payload_json TEXT,
+                        lock_key VARCHAR(255),
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """.trimIndent()
+                )
             }
         }
-
-        fun failingConn(ex: java.sql.SQLException, succeedOnAttempt: Int = Int.MAX_VALUE): Pair<java.sql.Connection, IntArray> {
-            val attempts = intArrayOf(0)
-            val stmt = java.lang.reflect.Proxy.newProxyInstance(
-                java.sql.Statement::class.java.classLoader,
-                arrayOf(java.sql.Statement::class.java)
-            ) { _, m, _ ->
-                when (m.name) {
-                    "execute" -> {
-                        attempts[0]++
-                        if (attempts[0] < succeedOnAttempt) throw ex
-                        true
-                    }
-                    "setQueryTimeout", "close" -> null
-                    else -> null
-                }
-            } as java.sql.Statement
-            val conn = java.lang.reflect.Proxy.newProxyInstance(
-                java.sql.Connection::class.java.classLoader,
-                arrayOf(java.sql.Connection::class.java)
-            ) { _, m, _ ->
-                if (m.name == "createStatement") stmt else null
-            } as java.sql.Connection
-            return conn to attempts
-        }
-
-        // Oracle 955 ignored for CREATE TABLE and CREATE INDEX, rethrown for other errors or statements
-        invoke(failingConn(java.sql.SQLException("dup", "42000", 955)).first, "CREATE TABLE t (id INT)", OracleDialect())
-        invoke(failingConn(java.sql.SQLException("dup", "42000", 955)).first, "CREATE INDEX i ON t (id)", OracleDialect())
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("other", "42000", 942)).first, "CREATE TABLE t (id INT)", OracleDialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("dup", "42000", 955)).first, "ALTER TABLE t ADD c INT", OracleDialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("dup", "42000", 955)).first, "CREATE TABLE t (id INT)", PostgresDialect())
-        }
-
-        // MySQL 1061 ignored only for CREATE INDEX
-        invoke(failingConn(java.sql.SQLException("dup idx", "42000", 1061)).first, "CREATE INDEX i ON t (id)", MySqlDialect())
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("dup tbl", "42000", 1061)).first, "CREATE TABLE t (id INT)", MySqlDialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("other", "42000", 1064)).first, "CREATE INDEX i ON t (id)", MySqlDialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("dup idx", "42000", 1061)).first, "CREATE INDEX i ON t (id)", PostgresDialect())
-        }
-
-        // H2 50000 "object already exists:" retries once; other errors/messages/statements rethrow
-        val (h2Conn, h2Attempts) = failingConn(
-            java.sql.SQLException("Object already exists: idx", "HY000", 50000),
-            succeedOnAttempt = 2
-        )
-        invoke(h2Conn, "CREATE INDEX i ON t (id)", H2Dialect())
-        assertEquals(2, h2Attempts[0])
-
-        val (h2TableConn, h2TableAttempts) = failingConn(
-            java.sql.SQLException("Object already exists: tbl", "HY000", 50000),
-            succeedOnAttempt = 2
-        )
-        invoke(h2TableConn, "CREATE TABLE t (id INT)", H2Dialect())
-        assertEquals(2, h2TableAttempts[0])
-
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("Other error", "HY000", 50000)).first, "CREATE INDEX i ON t (id)", H2Dialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("Object already exists: idx", "HY000", 42000)).first, "CREATE INDEX i ON t (id)", H2Dialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("Object already exists: idx", "HY000", 50000)).first, "CREATE INDEX i ON t (id)", PostgresDialect())
-        }
-        assertThrows(java.sql.SQLException::class.java) {
-            invoke(failingConn(java.sql.SQLException("Object already exists: idx", "HY000", 50000)).first, "ALTER TABLE t ADD c INT", H2Dialect())
-        }
+        val store = JdbcJobStore(ds)
+        val error = assertThrows(IllegalStateException::class.java) { runBlocking { store.migrate() } }
+        assertTrue(error.message!!.contains("Incompatible existing Khrona schema"))
+        assertTrue(history(ds).isEmpty())
     }
 
     @Test
-    fun `queryMigrationString returns first column and rejects empty result sets`() {
-        val method = Class.forName("io.khrona.store.jdbc.JdbcSchemaMigrationKt").getDeclaredMethod(
-            "queryMigrationString",
-            java.sql.Connection::class.java,
-            String::class.java,
-            Int::class.javaPrimitiveType
-        ).apply { isAccessible = true }
+    fun `migrate handles dialect duplicate-object errors, isolation restoration, and lock errors via public API`() {
+        fun mockDataSource(
+            initialIsolation: Int = Connection.TRANSACTION_READ_COMMITTED,
+            onExecute: (sql: String, attempt: Int) -> Unit = { _, _ -> },
+            onQuery: (sql: String) -> Pair<Boolean, String?> = { false to null },
+            onIsolationChanged: (Int) -> Unit = {},
+            onClosed: () -> Unit = {}
+        ): DataSource {
+            val attemptsBySql = mutableMapOf<String, Int>()
+            var currentIsolation = initialIsolation
+            var autoCommit = true
+            var closed = false
 
-        fun mockConn(hasRow: Boolean, value: String?): java.sql.Connection {
-            val rs = java.lang.reflect.Proxy.newProxyInstance(
-                java.sql.ResultSet::class.java.classLoader,
-                arrayOf(java.sql.ResultSet::class.java)
-            ) { _, m, _ ->
+            val conn = Proxy.newProxyInstance(
+                Connection::class.java.classLoader,
+                arrayOf(Connection::class.java)
+            ) { _, m, args ->
                 when (m.name) {
-                    "next" -> hasRow
-                    "getString" -> value
-                    "close" -> null
+                    "getAutoCommit" -> autoCommit
+                    "setAutoCommit" -> { autoCommit = args[0] as Boolean; null }
+                    "getTransactionIsolation" -> currentIsolation
+                    "setTransactionIsolation" -> {
+                        currentIsolation = args[0] as Int
+                        onIsolationChanged(currentIsolation)
+                        null
+                    }
+                    "isClosed" -> closed
+                    "commit", "rollback" -> null
+                    "abort" -> { closed = true; onClosed(); null }
+                    "close" -> { closed = true; onClosed(); null }
+                    "createStatement" -> Proxy.newProxyInstance(
+                        Statement::class.java.classLoader,
+                        arrayOf(Statement::class.java)
+                    ) { _, sm, sargs ->
+                        when (sm.name) {
+                            "execute" -> {
+                                val sql = sargs[0] as String
+                                val attempt = (attemptsBySql[sql] ?: 0) + 1
+                                attemptsBySql[sql] = attempt
+                                onExecute(sql, attempt)
+                                true
+                            }
+                            "executeQuery" -> {
+                                val sql = sargs[0] as String
+                                val (hasRow, value) = onQuery(sql)
+                                var consumed = false
+                                Proxy.newProxyInstance(
+                                    ResultSet::class.java.classLoader,
+                                    arrayOf(ResultSet::class.java)
+                                ) { _, rm, _ ->
+                                    when (rm.name) {
+                                        "next" -> if (hasRow && !consumed) { consumed = true; true } else false
+                                        "getString" -> value
+                                        "close" -> null
+                                        else -> null
+                                    }
+                                }
+                            }
+                            "setQueryTimeout", "close" -> null
+                            else -> null
+                        }
+                    }
+                    "prepareStatement" -> Proxy.newProxyInstance(
+                        PreparedStatement::class.java.classLoader,
+                        arrayOf(PreparedStatement::class.java)
+                    ) { _, pm, _ ->
+                        when (pm.name) {
+                            "executeUpdate" -> 1
+                            "execute" -> true
+                            "setQueryTimeout", "setInt", "setString", "close" -> null
+                            else -> null
+                        }
+                    }
                     else -> null
                 }
-            } as java.sql.ResultSet
-            val stmt = java.lang.reflect.Proxy.newProxyInstance(
-                java.sql.Statement::class.java.classLoader,
-                arrayOf(java.sql.Statement::class.java)
+            } as Connection
+
+            return Proxy.newProxyInstance(
+                DataSource::class.java.classLoader,
+                arrayOf(DataSource::class.java)
             ) { _, m, _ ->
-                when (m.name) {
-                    "executeQuery" -> rs
-                    "setQueryTimeout", "close" -> null
-                    else -> null
-                }
-            } as java.sql.Statement
-            return java.lang.reflect.Proxy.newProxyInstance(
-                java.sql.Connection::class.java.classLoader,
-                arrayOf(java.sql.Connection::class.java)
-            ) { _, m, _ ->
-                if (m.name == "createStatement") stmt else null
-            } as java.sql.Connection
+                if (m.name == "getConnection") conn else null
+            } as DataSource
         }
 
-        assertEquals("1", method.invoke(null, mockConn(true, "1"), "SELECT 1", 5))
-        val ex = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
-            method.invoke(null, mockConn(false, null), "SELECT 1", 5)
+        // 1. PostgreSQL switches SERIALIZABLE -> READ_COMMITTED during migration and restores afterward
+        val observedIsolations = mutableListOf<Int>()
+        runBlocking {
+            JdbcJobStore(
+                mockDataSource(
+                    initialIsolation = Connection.TRANSACTION_SERIALIZABLE,
+                    onIsolationChanged = { observedIsolations.add(it) }
+                ),
+                PostgresDialect()
+            ).migrate()
         }
-        assertTrue(ex.cause is IllegalStateException)
+        assertEquals(listOf(Connection.TRANSACTION_READ_COMMITTED, Connection.TRANSACTION_SERIALIZABLE), observedIsolations)
+
+        // 2. Oracle 955 ignored on CREATE TABLE and CREATE INDEX; non-955 rethrows
+        runBlocking {
+            JdbcJobStore(
+                mockDataSource(onExecute = { sql, _ ->
+                    if (sql.startsWith("CREATE TABLE") || sql.startsWith("CREATE INDEX")) {
+                        throw SQLException("ORA-00955", "42000", 955)
+                    }
+                }),
+                OracleDialect()
+            ).migrate()
+        }
+        assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(onExecute = { sql, _ ->
+                        if (sql.startsWith("CREATE TABLE")) throw SQLException("ORA-00942", "42000", 942)
+                    }),
+                    OracleDialect()
+                ).migrate()
+            }
+        }
+
+        // 3. MySQL 1061 ignored on CREATE INDEX; non-1061 or CREATE TABLE rethrows; empty lock query fails; failed release aborts conn & throws
+        var abortedOnReleaseFailure = false
+        val releaseEx = assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(
+                        onExecute = { sql, _ ->
+                            if (sql.startsWith("CREATE INDEX")) throw SQLException("dup idx", "42000", 1061)
+                        },
+                        onQuery = { sql ->
+                            when {
+                                sql.contains("GET_LOCK") -> true to "1"
+                                sql.contains("@@session.time_zone") -> true to "+00:00"
+                                sql.contains("RELEASE_LOCK") -> true to "0"
+                                else -> false to null
+                            }
+                        },
+                        onClosed = { abortedOnReleaseFailure = true }
+                    ),
+                    MySqlDialect()
+                ).migrate()
+            }
+        }
+        assertTrue(abortedOnReleaseFailure)
+        assertTrue(releaseEx.message!!.contains("release"))
+
+        assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(
+                        onExecute = { sql, _ ->
+                            if (sql.startsWith("CREATE TABLE")) throw SQLException("dup tbl", "42000", 1061)
+                        },
+                        onQuery = { sql ->
+                            when {
+                                sql.contains("GET_LOCK") -> true to "1"
+                                sql.contains("@@session.time_zone") -> true to "+00:00"
+                                sql.contains("RELEASE_LOCK") -> true to "1"
+                                else -> false to null
+                            }
+                        }
+                    ),
+                    MySqlDialect()
+                ).migrate()
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(onQuery = { false to null }),
+                    MySqlDialect()
+                ).migrate()
+            }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(onQuery = { sql ->
+                        if (sql.contains("GET_LOCK")) true to "0" else false to null
+                    }),
+                    MySqlDialect()
+                ).migrate()
+            }
+        }
+
+        // 4. H2 50000 "object already exists:" retries once; other errors/messages rethrow
+        var h2Retries = 0
+        runBlocking {
+            JdbcJobStore(
+                mockDataSource(onExecute = { sql, attempt ->
+                    if (sql.startsWith("CREATE INDEX") && attempt == 1) {
+                        h2Retries++
+                        throw SQLException("Object already exists: idx", "HY000", 50000)
+                    }
+                }),
+                H2Dialect()
+            ).migrate()
+        }
+        assertTrue(h2Retries > 0)
+
+        assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(onExecute = { sql, _ ->
+                        if (sql.startsWith("CREATE INDEX")) throw SQLException("Other H2 error", "HY000", 50000)
+                    }),
+                    H2Dialect()
+                ).migrate()
+            }
+        }
+        assertThrows(SQLException::class.java) {
+            runBlocking {
+                JdbcJobStore(
+                    mockDataSource(onExecute = { sql, _ ->
+                        if (sql.startsWith("CREATE INDEX")) throw SQLException("Object already exists: idx", "HY000", 42000)
+                    }),
+                    H2Dialect()
+                ).migrate()
+            }
+        }
     }
 
     @Test
@@ -227,26 +367,25 @@ class JdbcUpgradeMigrationTest {
         val ds = source()
         val realStore = JdbcJobStore(ds)
         runBlocking { realStore.migrate() }
-        val expectedHistory = history(ds)
-        assertEquals(1, expectedHistory.size)
+        assertEquals(1, history(ds).size)
 
-        fun wrappingConn(historyRowsAfterConflict: Int): java.sql.Connection {
+        fun wrappingConn(historyRowsAfterConflict: Int): Connection {
             val real = ds.connection
             var firstSelect = true
-            return java.lang.reflect.Proxy.newProxyInstance(
-                java.sql.Connection::class.java.classLoader,
-                arrayOf(java.sql.Connection::class.java)
+            return Proxy.newProxyInstance(
+                Connection::class.java.classLoader,
+                arrayOf(Connection::class.java)
             ) { _, m, args ->
                 when (m.name) {
                     "prepareStatement" -> {
                         val sql = args[0] as String
                         if (sql.contains("INSERT INTO khrona_schema_history")) {
-                            java.lang.reflect.Proxy.newProxyInstance(
-                                java.sql.PreparedStatement::class.java.classLoader,
-                                arrayOf(java.sql.PreparedStatement::class.java)
+                            Proxy.newProxyInstance(
+                                PreparedStatement::class.java.classLoader,
+                                arrayOf(PreparedStatement::class.java)
                             ) { _, pm, _ ->
                                 when (pm.name) {
-                                    "executeUpdate" -> throw java.sql.SQLException("dup", "23505", 0)
+                                    "executeUpdate" -> throw SQLException("dup", "23505", 0)
                                     "setQueryTimeout", "setInt", "setString", "close" -> null
                                     else -> null
                                 }
@@ -256,18 +395,18 @@ class JdbcUpgradeMigrationTest {
                         }
                     }
                     "createStatement" -> {
-                        val realStmt = m.invoke(real, *(args ?: emptyArray())) as java.sql.Statement
-                        java.lang.reflect.Proxy.newProxyInstance(
-                            java.sql.Statement::class.java.classLoader,
-                            arrayOf(java.sql.Statement::class.java)
+                        val realStmt = m.invoke(real, *(args ?: emptyArray())) as Statement
+                        Proxy.newProxyInstance(
+                            Statement::class.java.classLoader,
+                            arrayOf(Statement::class.java)
                         ) { _, sm, sargs ->
                             if (sm.name == "executeQuery" && (sargs[0] as String).contains("khrona_schema_history")) {
                                 val returnEmpty = firstSelect || historyRowsAfterConflict == 0
                                 firstSelect = false
                                 if (returnEmpty) {
-                                    java.lang.reflect.Proxy.newProxyInstance(
-                                        java.sql.ResultSet::class.java.classLoader,
-                                        arrayOf(java.sql.ResultSet::class.java)
+                                    Proxy.newProxyInstance(
+                                        ResultSet::class.java.classLoader,
+                                        arrayOf(ResultSet::class.java)
                                     ) { _, rm, _ ->
                                         when (rm.name) {
                                             "next" -> false
@@ -285,11 +424,11 @@ class JdbcUpgradeMigrationTest {
                     }
                     else -> m.invoke(real, *(args ?: emptyArray()))
                 }
-            } as java.sql.Connection
+            } as Connection
         }
 
-        fun mockDs(factory: () -> java.sql.Connection): DataSource =
-            java.lang.reflect.Proxy.newProxyInstance(
+        fun mockDs(factory: () -> Connection): DataSource =
+            Proxy.newProxyInstance(
                 DataSource::class.java.classLoader,
                 arrayOf(DataSource::class.java)
             ) { _, m, _ ->
