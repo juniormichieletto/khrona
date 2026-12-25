@@ -15,7 +15,7 @@ testcontainers = "1.21.4"
 h2 = "2.3.232"
 cron-utils = "9.2.1"
 micrometer = "1.14.5"
-opentelemetry = "1.47.0"
+opentelemetry = "1.69.1"
 
 [libraries]
 kotlin-stdlib = { group = "org.jetbrains.kotlin", name = "kotlin-stdlib", version.ref = "kotlin" }
