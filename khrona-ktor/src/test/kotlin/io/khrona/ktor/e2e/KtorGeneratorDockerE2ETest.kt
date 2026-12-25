@@ -399,6 +399,13 @@ class KtorGeneratorDockerE2ETest {
         import kotlinx.coroutines.launch
         import kotlinx.coroutines.runBlocking
         import kotlinx.coroutines.withTimeout
+        import kotlinx.serialization.json.JsonObject
+        import kotlinx.serialization.json.boolean
+        import kotlinx.serialization.json.buildJsonObject
+        import kotlinx.serialization.json.contentOrNull
+        import kotlinx.serialization.json.jsonPrimitive
+        import kotlinx.serialization.json.long
+        import kotlinx.serialization.json.put
         import org.slf4j.MDC
         import java.time.Duration
         import java.time.Instant
@@ -511,15 +518,17 @@ class KtorGeneratorDockerE2ETest {
                         execute {}
                     }
 
-                    // UC-4: On-demand manual trigger with structured payload, ExecutionContext, & MDC correlationId
+                    // UC-4: On-demand manual trigger with PayloadCodec, ExecutionContext.decodePayload, & MDC correlationId
                     job("manual-webhook") {
                         at(Instant.now().plus(Duration.ofDays(365)))
                         concurrencyPolicy = ConcurrencyPolicy.ALLOW
-                        execute { payload ->
+                        execute {
                             checkpoint()
-                            @Suppress("UNCHECKED_CAST")
-                            val map = payload as? Map<String, Any?>
-                            lastManualPayload.set("${'$'}{map?.get("msg")}:${'$'}{map?.get("count")}:${'$'}{map?.get("ok")}")
+                            val decoded = decodePayload<JsonObject>()
+                            val msg = decoded["msg"]?.jsonPrimitive?.contentOrNull
+                            val count = decoded["count"]?.jsonPrimitive?.long
+                            val ok = decoded["ok"]?.jsonPrimitive?.boolean
+                            lastManualPayload.set("${'$'}msg:${'$'}count:${'$'}ok")
                             lastManualCorrelationId.set(MDC.get("correlationId") ?: "missing")
                             if (executionId != UUID(0L, 0L) && attempt == 0 && scheduledAt <= Instant.now().plusSeconds(5)) {
                                 contextVerified.set(true)
@@ -795,7 +804,13 @@ class KtorGeneratorDockerE2ETest {
                     try {
                         this@configureRouting.plugin(KhronaPlugin).scheduler.trigger(
                             "manual-webhook",
-                            mapOf("msg" to "hello-from-e2e", "count" to 42L, "ok" to true)
+                            PayloadCodec.toPayload(
+                                buildJsonObject {
+                                    put("msg", "hello-from-e2e")
+                                    put("count", 42)
+                                    put("ok", true)
+                                }
+                            )
                         )
                     } finally {
                         MDC.remove("correlationId")

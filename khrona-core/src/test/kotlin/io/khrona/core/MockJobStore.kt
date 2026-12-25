@@ -27,8 +27,12 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
 
     override suspend fun listJobs(): List<JobDefinition> = jobs.values.toList()
 
+    private fun normalizeExecution(execution: JobExecution): JobExecution =
+        if (execution.payload == null) execution else execution.copy(payload = PayloadCodec.normalize(execution.payload))
+
     override suspend fun saveExecution(execution: JobExecution) {
-        executions[execution.id] = execution
+        val normalized = normalizeExecution(execution)
+        executions[normalized.id] = normalized
     }
 
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean {
@@ -231,18 +235,19 @@ open class MockJobStore(private val clock: java.time.Clock = java.time.Clock.sys
         auditError: String?
     ): Boolean {
         require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        val normalizedReplay = normalizeExecution(replayExecution)
         return synchronized(executions) {
             val existing = executions[deadLetterId] ?: return@synchronized false
             if (existing.status != ExecutionStatus.DEAD_LETTERED) return@synchronized false
-            if (existing.jobId != replayExecution.jobId) return@synchronized false
+            if (existing.jobId != normalizedReplay.jobId) return@synchronized false
             if (jobs[existing.jobId]?.tombstoned == true) return@synchronized false
-            if (executions.containsKey(replayExecution.id)) return@synchronized false
+            if (executions.containsKey(normalizedReplay.id)) return@synchronized false
             executions[deadLetterId] = existing.copy(
                 status = ExecutionStatus.REPLAYED,
                 error = auditError ?: existing.error,
                 completedAt = Instant.now(clock)
             )
-            executions[replayExecution.id] = replayExecution
+            executions[normalizedReplay.id] = normalizedReplay
             updatedStatuses.add(deadLetterId to ExecutionStatus.REPLAYED)
             true
         }

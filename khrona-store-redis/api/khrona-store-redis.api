@@ -1,0 +1,69 @@
+public final class io/khrona/store/redis/KhronaRedisOomException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+}
+
+public final class io/khrona/store/redis/RedisJobStore : io/khrona/core/JobStore, java/lang/AutoCloseable {
+	public static final field Companion Lio/khrona/store/redis/RedisJobStore$Companion;
+	public fun <init> (Lio/khrona/store/redis/RedisJobStoreConfig;)V
+	public fun <init> (Lio/lettuce/core/RedisClient;Ljava/lang/String;)V
+	public synthetic fun <init> (Lio/lettuce/core/RedisClient;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun cancelPendingExecutions (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun checkHealth (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun claimExecution (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun cleanupCompletedExecutions (Ljava/time/Instant;Ljava/util/Set;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun close ()V
+	public fun completeExecution (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun countExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun deleteJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun heartbeat (Ljava/util/UUID;Ljava/lang/String;Ljava/time/Duration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun isLockHeld (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILjava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listEligibleExecutions (Ljava/time/Instant;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listExecutions (Lio/khrona/core/JobExecutionQuery;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun listJobs (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun registerJobDefinition (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun updateExecutionStatus (Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/khrona/store/redis/RedisJobStore$Companion {
+}
+
+public final class io/khrona/store/redis/RedisJobStoreConfig {
+	public static final field Companion Lio/khrona/store/redis/RedisJobStoreConfig$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;ZILjava/time/Duration;Ljava/time/Duration;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;ZILjava/time/Duration;Ljava/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/time/Duration;
+	public final fun component4 ()Z
+	public final fun component5 ()I
+	public final fun component6 ()Ljava/time/Duration;
+	public final fun component7 ()Ljava/time/Duration;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;ZILjava/time/Duration;Ljava/time/Duration;)Lio/khrona/store/redis/RedisJobStoreConfig;
+	public static synthetic fun copy$default (Lio/khrona/store/redis/RedisJobStoreConfig;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;ZILjava/time/Duration;Ljava/time/Duration;ILjava/lang/Object;)Lio/khrona/store/redis/RedisJobStoreConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAutoReconnect ()Z
+	public final fun getCommandTimeout ()Ljava/time/Duration;
+	public final fun getNamespace ()Ljava/lang/String;
+	public final fun getRedisUri ()Ljava/lang/String;
+	public final fun getRequestQueueSize ()I
+	public final fun getShutdownQuietPeriod ()Ljava/time/Duration;
+	public final fun getShutdownTimeout ()Ljava/time/Duration;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class io/khrona/store/redis/RedisJobStoreConfig$Companion {
+	public final fun clusterNamespace (Ljava/lang/String;)Ljava/lang/String;
+}
+

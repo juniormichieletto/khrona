@@ -1152,4 +1152,147 @@ interface JobStoreContract {
         assertTrue(store.seedInitialExecution(seedExec))
         assertEquals(ExecutionStatus.PENDING, store.getExecution(seedExec.id)?.status)
     }
+
+    @Test
+    fun `normalizes structured payloads consistently and rejects unsupported payload types`() = runTest {
+        val store = createStore()
+        val runId = UUID.randomUUID()
+        val jobId = "payload-contract-$runId"
+        val job = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1))
+        )
+        store.saveJob(job)
+
+        val mutableItems = mutableListOf<Any?>("item-1", 7)
+        val mutablePayload = mutableMapOf<String, Any?>(
+            "intVal" to 123,
+            "doubleVal" to 45.5,
+            "boolVal" to true,
+            "nullVal" to null,
+            "setVal" to linkedSetOf("x", "y"),
+            "items" to mutableItems
+        )
+
+        val savedExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().minusSeconds(10),
+            payload = mutablePayload
+        )
+        store.saveExecution(savedExec)
+
+        // Mutating caller map/list after save must not mutate stored state
+        mutableItems.add("mutated")
+        mutablePayload["injected"] = "should-not-exist"
+
+        @Suppress("UNCHECKED_CAST")
+        val reloaded = store.getExecution(savedExec.id)?.payload as Map<String, Any?>
+        assertEquals(123L, reloaded["intVal"])
+        assertEquals(45.5, reloaded["doubleVal"])
+        assertEquals(true, reloaded["boolVal"])
+        assertNull(reloaded["nullVal"])
+        assertTrue(reloaded.containsKey("nullVal"))
+        assertEquals(listOf("x", "y"), reloaded["setVal"])
+        assertEquals(listOf("item-1", 7L), reloaded["items"])
+        assertFalse(reloaded.containsKey("injected"))
+
+        // completeExecution follow-up also normalizes payload
+        assertTrue(store.claimExecution(savedExec.id, "worker-1", Duration.ofMinutes(5)))
+        val nextExec = JobExecution(
+            jobId = jobId,
+            scheduledAt = Instant.now().plusSeconds(60),
+            payload = mapOf("attemptCount" to 1)
+        )
+        assertTrue(
+            store.completeExecution(
+                id = savedExec.id,
+                status = ExecutionStatus.SUCCESS,
+                workerId = "worker-1",
+                nextExecution = nextExec
+            )
+        )
+        @Suppress("UNCHECKED_CAST")
+        val nextReloaded = store.getExecution(nextExec.id)?.payload as Map<String, Any?>
+        assertEquals(1L, nextReloaded["attemptCount"])
+
+        // seedInitialExecution also normalizes payload on a fresh job
+        val seedJobId = "payload-seed-contract-$runId"
+        store.saveJob(job.copy(id = seedJobId))
+        val seedExec = JobExecution(
+            jobId = seedJobId,
+            scheduledAt = Instant.now().minusSeconds(5),
+            payload = mapOf("seededCount" to 9)
+        )
+        assertTrue(store.seedInitialExecution(seedExec))
+        @Suppress("UNCHECKED_CAST")
+        val seedReloaded = store.getExecution(seedExec.id)?.payload as Map<String, Any?>
+        assertEquals(9L, seedReloaded["seededCount"])
+
+        // Unsupported payload types fail fast across all stores
+        for (invalidPayload in listOf<Any>(java.util.Date(), mapOf(99 to "non-string-key"), Double.NaN)) {
+            try {
+                store.saveExecution(
+                    JobExecution(
+                        jobId = jobId,
+                        scheduledAt = Instant.now(),
+                        payload = invalidPayload
+                    )
+                )
+                fail("Expected IllegalArgumentException for invalid payload: $invalidPayload")
+            } catch (_: IllegalArgumentException) {
+                // Expected
+            }
+        }
+
+        // completeExecution validates follow-up payload up front even when ownership does not match or execution is missing
+        for (targetId in listOf(savedExec.id, UUID.randomUUID())) {
+            try {
+                store.completeExecution(
+                    id = targetId,
+                    status = ExecutionStatus.SUCCESS,
+                    workerId = "wrong-worker",
+                    nextExecution = JobExecution(
+                        jobId = jobId,
+                        scheduledAt = Instant.now().plusSeconds(60),
+                        payload = Double.NaN
+                    )
+                )
+                fail("Expected IllegalArgumentException for invalid nextExecution payload (targetId=$targetId)")
+            } catch (_: IllegalArgumentException) {
+                // Expected
+            }
+        }
+
+        // seedInitialExecution validates payload up front even when the job is tombstoned
+        val tombPayloadJobId = "payload-tombstoned-seed-$runId"
+        store.saveJob(job.copy(id = tombPayloadJobId, tombstoned = true, tombstonedAt = Instant.now()))
+        try {
+            store.seedInitialExecution(
+                JobExecution(
+                    jobId = tombPayloadJobId,
+                    scheduledAt = Instant.now(),
+                    payload = Double.NaN
+                )
+            )
+            fail("Expected IllegalArgumentException for invalid payload on tombstoned seedInitialExecution")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+
+        // replayDeadLetterExecution validates payload up front even when deadLetterId does not exist
+        try {
+            store.replayDeadLetterExecution(
+                deadLetterId = UUID.randomUUID(),
+                replayExecution = JobExecution(
+                    jobId = jobId,
+                    scheduledAt = Instant.now(),
+                    payload = Double.NaN
+                )
+            )
+            fail("Expected IllegalArgumentException for invalid payload on missing replayDeadLetterExecution")
+        } catch (_: IllegalArgumentException) {
+            // Expected
+        }
+    }
 }

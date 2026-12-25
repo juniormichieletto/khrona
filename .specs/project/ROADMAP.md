@@ -4,9 +4,9 @@
 
 Detailed deliverables, acceptance evidence, and Dockerized Ktor generator coverage are tracked in [the 1.0 readiness notes](../../docs/1.0-readiness.md).
 
-- [ ] API-1: Stable handler/store API and SPI, execution context, compatibility checks, and deprecation policy.
+- [x] API-1: Stable handler/store API and SPI, execution context, compatibility checks, and deprecation policy (`.specs/features/api-1-stable-api-and-spi/`, `docs/api-and-compatibility.md`).
 - [x] OBS-1: Metrics, tracing/integration hooks, scheduler/store health, and failure diagnostics (`.specs/features/observability-and-health/`).
-- [ ] OPS-1: Queries, pause/resume, supported cancellation, DLQ inspection/replay, and job reconciliation. Manual triggering already exists.
+- [x] OPS-1: Queries, pause/resume, supported cancellation, DLQ inspection/replay, and job reconciliation (`.specs/features/ops-dlq-and-reconciliation/`). Manual triggering already exists.
 - [ ] UPG-1: Versioned migrations, populated-data upgrades, and rollback/recovery procedures.
 - [ ] DIST-1: Clock-skew/crash-recovery policy, partitions/failover evidence, soak tests, and blocking/cancellation limits.
 - [ ] REL-1: Test-gated publishing, scanning/security reporting, deployment support matrix, and operations runbook.

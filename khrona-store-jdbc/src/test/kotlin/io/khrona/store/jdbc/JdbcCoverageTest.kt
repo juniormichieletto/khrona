@@ -224,42 +224,15 @@ class JdbcCoverageTest : AbstractJdbcJobStoreTest() {
     }
 
     @Test
-    fun `migration ignorable error detection covers duplicate and oracle branches`() {
-        val method = JdbcJobStore::class.java.getDeclaredMethod(
-            "isIgnorableMigrationError",
-            String::class.java,
-            Exception::class.java
+    fun `payload codec integration decodes canonical json values through JdbcJobStore`() = runBlocking {
+        val exec = io.khrona.core.JobExecution(
+            jobId = "codec-jdbc-job",
+            scheduledAt = Instant.EPOCH,
+            payload = mapOf("count" to 42, "items" to listOf(null, "v"))
         )
-        method.isAccessible = true
-        val store = JdbcJobStore(dataSource, H2Dialect())
-
-        assertEquals(true, method.invoke(store, "CREATE INDEX idx ON table_name(id)", SQLException("already exists")))
-        assertEquals(true, method.invoke(store, "CREATE INDEX idx ON table_name(id)", SQLException("Duplicate key name 'idx'")))
-        assertEquals(true, method.invoke(store, "CREATE TABLE sample(id INT)", SQLException("ORA-00955: name is already used")))
-        assertEquals(false, method.invoke(store, "CREATE TABLE sample(id INT)", SQLException("already exists")))
-        assertEquals(false, method.invoke(store, "ALTER TABLE sample ADD id INT", SQLException("ORA-00955")))
-        assertEquals(false, method.invoke(store, "CREATE INDEX idx ON table_name(id)", SQLException(null as String?)))
-    }
-
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    @Test
-    fun `toAny covers primitive non string fallback and json elements`() {
-        val method = JdbcJobStore::class.java.getDeclaredMethod(
-            "toAny",
-            kotlinx.serialization.json.JsonElement::class.java
-        )
-        method.isAccessible = true
-        val store = JdbcJobStore(dataSource, H2Dialect())
-
-        val unquoted = kotlinx.serialization.json.JsonUnquotedLiteral("custom_unquoted_literal")
-        val nullElement = kotlinx.serialization.json.JsonNull
-        val jsonArray = kotlinx.serialization.json.JsonArray(listOf(nullElement, kotlinx.serialization.json.JsonPrimitive(42L)))
-        val jsonObject = kotlinx.serialization.json.JsonObject(mapOf("key" to nullElement))
-
-        assertEquals("custom_unquoted_literal", method.invoke(store, unquoted))
-        assertEquals(null, method.invoke(store, nullElement))
-        assertEquals(listOf(null, 42L), method.invoke(store, jsonArray))
-        assertEquals(mapOf("key" to null), method.invoke(store, jsonObject))
+        store.saveExecution(exec)
+        val loaded = store.getExecution(exec.id)
+        assertEquals(mapOf("count" to 42L, "items" to listOf(null, "v")), loaded?.payload)
     }
 
     @Test
@@ -271,23 +244,6 @@ class JdbcCoverageTest : AbstractJdbcJobStoreTest() {
     }
 
     @Test
-    fun `migration skips ignorable statement errors and restores autocommit`() = runBlocking {
-        val connection = migrationConnection { statement ->
-            if (statement.startsWith("CREATE INDEX", ignoreCase = true)) {
-                throw SQLException("already exists")
-            }
-            true
-        }
-        val store = JdbcJobStore(singleConnectionDataSource(connection), H2Dialect())
-
-        store.migrate()
-
-        assertEquals(true, connection.autoCommit)
-        assertEquals(true, connection.committed)
-        assertEquals(false, connection.rolledBack)
-    }
-
-    @Test
     fun `migration rolls back and restores autocommit on non ignorable statement errors`() {
         val connection = migrationConnection { statement ->
             if (statement.startsWith("CREATE TABLE", ignoreCase = true)) {
@@ -295,7 +251,7 @@ class JdbcCoverageTest : AbstractJdbcJobStoreTest() {
             }
             true
         }
-        val store = JdbcJobStore(singleConnectionDataSource(connection), H2Dialect())
+        val store = JdbcJobStore(singleConnectionDataSource(connection), PostgresDialect())
 
         assertThrows(SQLException::class.java) {
             runBlocking {

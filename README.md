@@ -232,7 +232,7 @@ install(Khrona) {
 }
 ```
 
-The SQL above matches the built-in `khrona_schema.sql` resource used by `store.migrate()`. Adapt the column types for databases that need dialect-specific changes, such as using `CLOB` instead of `TEXT` on Oracle.
+The SQL above matches the built-in `khrona/migrations/V1__baseline.sql` resource used by `store.migrate()`. Adapt the column types for databases that need dialect-specific changes, such as using `CLOB` instead of `TEXT` on Oracle or `DATETIME(6)` instead of `TIMESTAMP` on MySQL. See [docs/upgrades.md](docs/upgrades.md) for versioned migration and externally managed schema guidance.
 
 ## Persistent Storage (Redis)
 
@@ -353,7 +353,7 @@ Run the E2E suite on demand (requires Docker):
 ./gradlew :khrona-ktor:e2eTest
 ```
 
-See the [1.0 readiness notes](docs/1.0-readiness.md) for the six remaining acceptance areas, the current E2E coverage and its limits, and planned generated-app upgrade, observability, and management scenarios.
+See the [API and compatibility policy](docs/api-and-compatibility.md) for the supported public API, payload rules, and deprecation policy, and the [1.0 readiness notes](docs/1.0-readiness.md) for the six remaining acceptance areas, the current E2E coverage and its limits, and planned generated-app upgrade, observability, and management scenarios.
 
 ## Performance Benchmark Suite
 

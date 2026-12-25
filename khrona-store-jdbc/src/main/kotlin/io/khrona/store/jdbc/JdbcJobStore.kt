@@ -98,86 +98,8 @@ class JdbcJobStore(
         }
     }
 
-    suspend fun migrate() = inJdbcContext {
-        var sql = this::class.java.getResource("/khrona_schema.sql")?.readText()
-            ?: throw IllegalStateException("Schema file not found")
-        
-        val dialect = getDialect()
-        if (dialect is OracleDialect) {
-            sql = sql.replace("TEXT", "CLOB")
-                .replace("IF NOT EXISTS", "") 
-        }
-
-        if (dialect is MySqlDialect) {
-            // MySQL doesn't support IF NOT EXISTS for indexes in a simple way,
-            // and MySQL TIMESTAMP rejects Instant.EPOCH ('1970-01-01 00:00:00' used by once()).
-            sql = sql.replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX")
-                .replace(" TIMESTAMP", " DATETIME(6)")
-                .replace("DEFAULT CURRENT_TIMESTAMP", "DEFAULT CURRENT_TIMESTAMP(6)")
-        }
-        
-        dataSource.connection.use { conn ->
-            val originalAutoCommit = conn.autoCommit
-            conn.autoCommit = false
-            try {
-                conn.createStatement().use { stmt ->
-                    sql.split(";").forEach { part ->
-                        val statement = part.trim()
-                        if (statement.isNotEmpty()) {
-                            try {
-                                stmt.execute(statement)
-                            } catch (e: Exception) {
-                                if (isIgnorableMigrationError(statement, e)) {
-                                    log.debug("Idempotent migration step already applied, skipping: {}", statement)
-                                } else {
-                                    throw e
-                                }
-                            }
-                        }
-                    }
-
-                    if (dialect is MySqlDialect) {
-                        val alterStatements = listOf(
-                            "ALTER TABLE khrona_executions MODIFY scheduled_at DATETIME(6) NOT NULL",
-                            "ALTER TABLE khrona_executions MODIFY started_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY completed_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY claimed_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY expires_at DATETIME(6) NULL",
-                            "ALTER TABLE khrona_executions MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)",
-                            "ALTER TABLE khrona_jobs MODIFY created_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6)"
-                        )
-                        alterStatements.forEach { statement ->
-                            try {
-                                stmt.execute(statement)
-                            } catch (e: Exception) {
-                                if (isIgnorableMigrationError(statement, e)) {
-                                    log.debug("Idempotent column modification already applied, skipping: {}", statement)
-                                } else {
-                                    throw e
-                                }
-                            }
-                        }
-                    }
-                }
-                conn.commit()
-            } catch (e: Exception) {
-                conn.rollback()
-                throw e
-            } finally {
-                conn.autoCommit = originalAutoCommit
-            }
-        }
-    }
-
-    private fun isIgnorableMigrationError(statement: String, error: Exception): Boolean {
-        val message = error.message.orEmpty()
-        val isCreateIndex = statement.startsWith("CREATE INDEX", ignoreCase = true)
-        val isCreateTable = statement.startsWith("CREATE TABLE", ignoreCase = true)
-        return (isCreateIndex && (
-            message.contains("already exists", ignoreCase = true) ||
-                message.contains("Duplicate key name", ignoreCase = true)
-            )) ||
-            ((isCreateIndex || isCreateTable) && message.contains("ORA-00955", ignoreCase = true))
+    suspend fun migrate(): Unit = inJdbcContext {
+        migrateJdbcSchema(dataSource, getDialect(), queryTimeoutSeconds)
     }
 
     override suspend fun saveJob(job: JobDefinition): Unit = inJdbcContext {
@@ -237,13 +159,15 @@ class JdbcJobStore(
     }
 
     override suspend fun saveExecution(execution: JobExecution): Unit = inJdbcContext {
+        val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
         val dialect = getDialect()
         withWriteConnection { conn ->
-            upsertExecution(conn, dialect, execution)
+            upsertExecution(conn, dialect, execution, payloadJson)
         }
     }
 
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean = inJdbcContext {
+        val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
         val dialect = getDialect()
         inTransaction { conn ->
             val jobDefinitionJson = selectJobDefinitionJsonForUpdate(conn, execution.jobId)
@@ -282,7 +206,7 @@ class JdbcJobStore(
             if (matchedAny) {
                 return@inTransaction false
             }
-            upsertExecution(conn, dialect, execution)
+            upsertExecution(conn, dialect, execution, payloadJson)
             true
         }
     }
@@ -318,17 +242,18 @@ class JdbcJobStore(
 
     private fun utcCalendar(): Calendar = UTC_CALENDAR.get()
 
-    private fun upsertExecution(conn: java.sql.Connection, dialect: JdbcDialect, execution: JobExecution) {
+    private fun upsertExecution(
+        conn: java.sql.Connection,
+        dialect: JdbcDialect,
+        execution: JobExecution,
+        payloadJson: String?
+    ) {
         conn.prepareStatementWithTimeout(dialect.upsertExecutionSql()).use { stmt ->
             stmt.setString(1, execution.id.toString())
             stmt.setString(2, execution.jobId)
             stmt.setString(3, execution.status.name)
             stmt.setTimestamp(4, Timestamp.from(execution.scheduledAt), utcCalendar())
             stmt.setInt(5, execution.attempt)
-            
-            val payloadJson = execution.payload?.let { 
-                json.encodeToString(it.toJsonElement("$"))
-            }
             stmt.setString(6, payloadJson)
             stmt.setString(7, execution.lockKey)
             stmt.setString(8, execution.correlationId)
@@ -354,13 +279,14 @@ class JdbcJobStore(
         workerId: String?,
         nextExecution: JobExecution?
     ): Boolean = inJdbcContext {
+        val nextPayloadJson = nextExecution?.let { PayloadCodec.encodeToJsonString(it.payload) }
         val dialect = getDialect()
         inTransaction { conn ->
             val allowNextExecution = nextExecution != null &&
                 !isJobBlocked(conn, dialect, nextExecution.jobId, "follow-up scheduling") { it.tombstoned }
             val updated = updateExecutionStatusInternal(conn, id, status, error, workerId)
             if (updated && allowNextExecution) {
-                upsertExecution(conn, dialect, nextExecution)
+                upsertExecution(conn, dialect, nextExecution, nextPayloadJson)
             }
             updated
         }
@@ -799,6 +725,7 @@ class JdbcJobStore(
         auditError: String?
     ): Boolean = inJdbcContext {
         require(replayExecution.status == ExecutionStatus.PENDING) { "replayExecution must have PENDING status" }
+        val replayPayloadJson = PayloadCodec.encodeToJsonString(replayExecution.payload)
         val dialect = getDialect()
         inTransaction { conn ->
             var existingJobId: String? = null
@@ -841,7 +768,7 @@ class JdbcJobStore(
             }
             if (!updated) return@inTransaction false
 
-            upsertExecution(conn, dialect, replayExecution)
+            upsertExecution(conn, dialect, replayExecution, replayPayloadJson)
             true
         }
     }
@@ -896,51 +823,12 @@ class JdbcJobStore(
         }
     }
 
-    private fun Any?.toJsonElement(path: String): kotlinx.serialization.json.JsonElement {
-        return when (this) {
-            null -> kotlinx.serialization.json.JsonNull
-            is Number -> {
-                if (!this.toDouble().isFinite()) throw IllegalArgumentException("Unsupported numeric value at $path: $this")
-                kotlinx.serialization.json.JsonPrimitive(this)
-            }
-            is Boolean -> kotlinx.serialization.json.JsonPrimitive(this)
-            is String -> kotlinx.serialization.json.JsonPrimitive(this)
-            is Map<*, *> -> {
-                val map = this.map { 
-                    val key = it.key as? String 
-                        ?: throw IllegalArgumentException("Unsupported map key type at $path: ${it.key?.javaClass?.name ?: "null"} (only String keys are supported)")
-                    key to it.value.toJsonElement("$path.$key") 
-                }.toMap()
-                kotlinx.serialization.json.JsonObject(map)
-            }
-            is Iterable<*> -> {
-                val list = this.mapIndexed { index, e -> e.toJsonElement("$path[$index]") }
-                kotlinx.serialization.json.JsonArray(list)
-            }
-            else -> throw IllegalArgumentException("Unsupported payload type at $path: ${this.javaClass.name}")
-        }
-    }
-
-    private fun kotlinx.serialization.json.JsonElement.toAny(): Any? {
-        return when (this) {
-            is kotlinx.serialization.json.JsonNull -> null
-            is kotlinx.serialization.json.JsonPrimitive -> {
-                if (isString) content
-                else if (content == "true" || content == "false") content.toBoolean()
-                else content.toLongOrNull() ?: content.toDoubleOrNull() ?: content
-            }
-            is kotlinx.serialization.json.JsonObject -> mapValues { it.value.toAny() }
-            is kotlinx.serialization.json.JsonArray -> map { it.toAny() }
-        }
-    }
-
     private fun mapExecution(rs: ResultSet): JobExecution {
         val idStr = rs.getString("id")
         val payloadJson = rs.getString("payload_json")
         val payload = payloadJson?.let {
             try {
-                val element = json.parseToJsonElement(it)
-                element.toAny()
+                PayloadCodec.decodeFromJsonString(it)
             } catch (e: Exception) {
                 throw IllegalStateException("Failed to parse payload_json for execution $idStr", e)
             }

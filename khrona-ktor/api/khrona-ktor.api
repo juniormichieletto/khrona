@@ -1,0 +1,21 @@
+public final class io/khrona/ktor/ExtensionsKt {
+	public static final fun installKhrona (Lio/ktor/server/application/Application;Lkotlin/jvm/functions/Function1;)V
+	public static final fun scheduler (Lio/ktor/server/application/Application;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/khrona/ktor/KhronaPlugin {
+	public static final field Plugin Lio/khrona/ktor/KhronaPlugin$Plugin;
+	public fun <init> (Lio/khrona/core/Scheduler;)V
+	public final fun getScheduler ()Lio/khrona/core/Scheduler;
+}
+
+public final class io/khrona/ktor/KhronaPlugin$Plugin : io/ktor/server/application/BaseApplicationPlugin {
+	public fun getKey ()Lio/ktor/util/AttributeKey;
+	public fun install (Lio/ktor/server/application/Application;Lkotlin/jvm/functions/Function1;)Lio/khrona/ktor/KhronaPlugin;
+	public synthetic fun install (Lio/ktor/util/pipeline/Pipeline;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+}
+
+public final class io/khrona/ktor/KhronaPluginKt {
+	public static final fun getKhrona ()Lio/khrona/ktor/KhronaPlugin$Plugin;
+}
+

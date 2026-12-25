@@ -28,7 +28,7 @@ class JdbcDispatcherIsolationTest {
     @BeforeEach
     fun setup() {
         val config = HikariConfig().apply {
-            jdbcUrl = "jdbc:h2:mem:isolation_test;DB_CLOSE_DELAY=-1"
+            jdbcUrl = "jdbc:h2:mem:isolation_test_${java.util.UUID.randomUUID()};DB_CLOSE_DELAY=-1"
             driverClassName = "org.h2.Driver"
         }
         dataSource = HikariDataSource(config)

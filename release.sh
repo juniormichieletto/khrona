@@ -25,6 +25,9 @@ fi
 
 TAG="v$VERSION"
 
+# Validate tag, README, and CHANGELOG version consistency before running tests or tagging
+./scripts/check-release-version.sh "$TAG"
+
 echo "Releasing version $VERSION (Tag: $TAG) from branch $BRANCH"
 
 # Check if tag already exists
@@ -33,9 +36,9 @@ if git rev-parse "$TAG" >/dev/null 2>&1; then
     exit 1
 fi
 
-# Ensure all tests and coverage verification pass before tagging
-echo "Running full test suite and coverage verification..."
-./gradlew clean test jacocoTestReport jacocoRootReport jacocoTestCoverageVerification jacocoRootCoverageVerification
+# Ensure version consistency, ABI, tests, compatibility, and coverage ratchet pass before tagging
+echo "Running release verification gates..."
+./scripts/verify-all.sh --fast --tag "$TAG"
 
 # Create and push the commit and tag
 echo "Creating tag $TAG..."

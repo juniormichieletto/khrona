@@ -10,6 +10,7 @@ import io.khrona.core.JobExecution
 import io.khrona.core.JobExecutionQuery
 import io.khrona.core.JobStore
 import io.khrona.core.OneTimeTrigger
+import io.khrona.core.PayloadCodec
 import io.khrona.core.StoreHealth
 import io.khrona.core.Trigger
 import io.lettuce.core.ClientOptions
@@ -26,15 +27,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import kotlinx.serialization.modules.subclass
@@ -191,9 +183,9 @@ class RedisJobStore private constructor(
         workerId: String?,
         nextExecution: JobExecution?
     ): Boolean = inRedisContext {
+        val nextStored = nextExecution?.toStored()
         val current = getStoredExecution(id) ?: return@inRedisContext false
         val completedAt = if (status.isTerminal) Instant.now().toString() else current.completedAt ?: ""
-        val nextStored = nextExecution?.toStored()
         commands.eval<Long>(
             UPDATE_EXECUTION_STATUS_SCRIPT,
             ScriptOutputType.INTEGER,
@@ -1222,7 +1214,7 @@ private fun JobExecution.toStored(): StoredExecution {
         workerId = workerId,
         lockKey = lockKey,
         error = error,
-        payloadJson = payload?.let { RedisPayloadJson.encode(it) },
+        payloadJson = PayloadCodec.encodeToJsonString(payload),
         correlationId = correlationId
     )
 }
@@ -1240,7 +1232,7 @@ private fun StoredExecution.toExecution(): JobExecution {
         workerId = workerId,
         lockKey = lockKey,
         error = error,
-        payload = payloadJson?.let { RedisPayloadJson.decode(it) },
+        payload = payloadJson?.let { PayloadCodec.decodeFromJsonString(it) },
         correlationId = correlationId
     )
 }
@@ -1260,50 +1252,6 @@ private data class RedisKeys(private val namespace: String) {
     fun lock(lockKey: String) = "$lockPrefix$lockKey"
     fun executionLocks(id: String) = "$executionLocksPrefix$id"
     fun claimLock(id: String) = "$claimLockPrefix$id"
-}
-
-private object RedisPayloadJson {
-    private val json = Json
-
-    fun encode(payload: Any?): String = json.encodeToString(payload.toJsonElement("$"))
-
-    fun decode(payloadJson: String): Any? = json.parseToJsonElement(payloadJson).toAny()
-
-    private fun Any?.toJsonElement(path: String): JsonElement {
-        return when (this) {
-            null -> JsonNull
-            is Number -> {
-                if (!this.toDouble().isFinite()) throw IllegalArgumentException("Unsupported numeric value at $path: $this")
-                JsonPrimitive(this)
-            }
-            is Boolean -> JsonPrimitive(this)
-            is String -> JsonPrimitive(this)
-            is Map<*, *> -> JsonObject(
-                this.map {
-                    val key = it.key as? String
-                        ?: throw IllegalArgumentException("Unsupported map key type at $path: ${it.key?.javaClass?.name ?: "null"} (only String keys are supported)")
-                    key to it.value.toJsonElement("$path.$key")
-                }.toMap()
-            )
-            is Iterable<*> -> JsonArray(this.mapIndexed { index, value -> value.toJsonElement("$path[$index]") })
-            else -> throw IllegalArgumentException("Unsupported payload type at $path: ${this.javaClass.name}")
-        }
-    }
-
-    private fun JsonElement.toAny(): Any? {
-        return when (this) {
-            JsonNull -> null
-            is JsonPrimitive -> {
-                if (isString) {
-                    content
-                } else {
-                    booleanOrNull ?: longOrNull ?: doubleOrNull ?: contentOrNull
-                }
-            }
-            is JsonObject -> mapValues { it.value.toAny() }
-            is JsonArray -> map { it.toAny() }
-        }
-    }
 }
 
 private fun Instant.toScore(): String = toEpochMilli().toString()

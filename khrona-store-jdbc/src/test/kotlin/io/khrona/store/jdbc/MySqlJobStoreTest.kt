@@ -77,12 +77,13 @@ class MySqlJobStoreTest : AbstractJdbcJobStoreTest() {
     }
 
     @Test
-    fun `migrate must upgrade legacy MySQL timestamp columns`() = runBlocking {
+    fun `migrate must upgrade legacy MySQL timestamp columns from non-UTC session and restore timezone`() = runBlocking {
         dataSource.connection.use { conn ->
             conn.createStatement().use { stmt ->
+                stmt.execute("DROP TABLE IF EXISTS khrona_schema_history")
                 stmt.execute("DROP TABLE IF EXISTS khrona_executions")
                 stmt.execute("DROP TABLE IF EXISTS khrona_jobs")
-                val oldSchema = JdbcJobStore::class.java.getResource("/khrona_schema.sql")!!.readText()
+                val oldSchema = JdbcUpgradeMigrationTest::class.java.getResource("/khrona_v0_7_schema.sql")!!.readText()
                     .replace("CREATE INDEX IF NOT EXISTS", "CREATE INDEX")
                 oldSchema.split(';')
                     .map { it.trim() }
@@ -91,7 +92,38 @@ class MySqlJobStoreTest : AbstractJdbcJobStoreTest() {
             }
         }
         val store = JdbcJobStore(dataSource)
-        store.migrate()
+        val historical = JobExecution(jobId = "historical", scheduledAt = Instant.parse("2025-01-02T03:04:05Z"))
+        store.saveExecution(historical)
+        val before = store.getExecution(historical.id)
+
+        // Exercise migration on a connection whose session timezone is explicitly non-UTC
+        val singleConnDs = object : javax.sql.DataSource by dataSource {
+            private val pinned = dataSource.connection
+            override fun getConnection(): java.sql.Connection {
+                return java.lang.reflect.Proxy.newProxyInstance(
+                    java.sql.Connection::class.java.classLoader,
+                    arrayOf(java.sql.Connection::class.java)
+                ) { _, m, args ->
+                    if (m.name == "close") null else m.invoke(pinned, *(args ?: emptyArray()))
+                } as java.sql.Connection
+            }
+            fun closePinned() = pinned.close()
+        }
+        try {
+            singleConnDs.connection.createStatement().use { it.execute("SET SESSION time_zone = '-03:00'") }
+            JdbcJobStore(singleConnDs, MySqlDialect()).migrate()
+            val restoredTz = singleConnDs.connection.createStatement().use { stmt ->
+                stmt.executeQuery("SELECT @@session.time_zone").use { rs ->
+                    rs.next()
+                    rs.getString(1)
+                }
+            }
+            assertEquals("-03:00", restoredTz)
+        } finally {
+            singleConnDs.closePinned()
+        }
+
+        assertEquals(before, store.getExecution(historical.id))
         val exec = JobExecution(jobId = "once-upgrade", scheduledAt = Instant.EPOCH)
         store.saveExecution(exec)
         assertEquals(Instant.EPOCH, store.getExecution(exec.id)?.scheduledAt)
