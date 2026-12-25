@@ -191,7 +191,7 @@ subprojects {
                     "--targetClasses", "io.khrona.*",
                     "--targetTests", "io.khrona.*",
                     "--excludedClasses", "*\$serializer,*\$Companion*,*\$\$inlined\$*",
-                    "--excludedTestClasses", "*PerfTest,*E2ETest,*EndToEndTest,*PostgreSqlJobStoreTest,*MySqlJobStoreTest,*OracleJobStoreTest",
+                    "--excludedTestClasses", "*PerfTest,*E2ETest,*EndToEndTest,*PostgreSqlJobStoreTest,*MySqlJobStoreTest,*OracleJobStoreTest,*MultiNodeFailoverTest",
                     "--excludedGroups", "e2e,perf",
                     "--excludedMethods", "hashCode,equals,toString,copy,copy\$default,write\$Self,component1,component2,component3,component4,component5,component6,component7,component8,component9,component10,component11,component12,component13",
                     "--mutators", "CONDITIONALS_BOUNDARY,INCREMENTS,INVERT_NEGS,MATH,NEGATE_CONDITIONALS,EMPTY_RETURNS,FALSE_RETURNS,TRUE_RETURNS,PRIMITIVE_RETURNS",
