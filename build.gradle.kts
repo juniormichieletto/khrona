@@ -31,7 +31,7 @@ subprojects {
     apply(plugin = "signing")
 
     configure<JacocoPluginExtension> {
-        toolVersion = "0.8.15"
+        toolVersion = "0.8.16"
     }
 
     configure<JavaPluginExtension> {
@@ -163,7 +163,7 @@ subprojects {
     if (project.name in setOf("khrona-core", "khrona-ktor", "khrona-store-memory", "khrona-store-jdbc", "khrona-observability")) {
         val pitestCli = configurations.create("pitestCli")
         dependencies {
-            add("pitestCli", "org.pitest:pitest-command-line:1.25.9")
+            add("pitestCli", "org.pitest:pitest-command-line:1.31.1")
             add("pitestCli", "org.pitest:pitest-junit5-plugin:1.2.3")
         }
 
