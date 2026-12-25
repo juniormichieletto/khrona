@@ -88,10 +88,12 @@ class MemoryJobStore : JobStore {
         val normalizedNext = nextExecution?.let(::normalizeExecution)
         return synchronized(executions) {
             var updated = false
+            val now = Instant.now()
             executions.computeIfPresent(id) { _, exec ->
                 if (workerId != null) {
                     val isActive = exec.status == ExecutionStatus.CLAIMED || exec.status == ExecutionStatus.RUNNING
-                    if (!isActive || exec.workerId != workerId) {
+                    val isUnexpired = exec.expiresAt?.isAfter(now) == true
+                    if (!isActive || exec.workerId != workerId || !isUnexpired) {
                         return@computeIfPresent exec
                     }
                 }
@@ -102,7 +104,7 @@ class MemoryJobStore : JobStore {
                     workerId = if (status == ExecutionStatus.PENDING) null else exec.workerId,
                     startedAt = if (status == ExecutionStatus.PENDING) null else exec.startedAt,
                     expiresAt = if (status == ExecutionStatus.PENDING) null else exec.expiresAt,
-                    completedAt = if (status.isTerminal) Instant.now() else exec.completedAt
+                    completedAt = if (status.isTerminal) now else exec.completedAt
                 )
             }
             if (updated && normalizedNext != null && jobs[normalizedNext.jobId]?.tombstoned != true) {

@@ -161,7 +161,16 @@ class RedisJobStore private constructor(
         commands.eval<Long>(
             SEED_INITIAL_EXECUTION_SCRIPT,
             ScriptOutputType.INTEGER,
-            arrayOf(keys.executions, keys.pending, keys.claimed, keys.running, keys.seededExecutions, keys.jobs),
+            arrayOf(
+                keys.executions,
+                keys.pending,
+                keys.claimed,
+                keys.running,
+                keys.seededExecutions,
+                keys.jobs,
+                keys.jobPending(stored.jobId),
+                keys.jobActive(stored.jobId)
+            ),
             stored.id,
             stored.jobId,
             json.encodeToString(stored),
@@ -202,7 +211,9 @@ class RedisJobStore private constructor(
             nextStored?.id ?: "",
             nextStored?.let { json.encodeToString(it) } ?: "",
             nextStored?.scheduledAt?.toScore()?.toString() ?: "",
-            nextStored?.jobId ?: ""
+            nextStored?.jobId ?: "",
+            keys.jobPendingPrefix,
+            keys.jobActivePrefix
         ) == 1L
     }
 
@@ -298,7 +309,11 @@ class RedisJobStore private constructor(
         rawJsons.mapNotNull { raw ->
             try {
                 json.decodeFromString<StoredExecution>(raw).toExecution()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                log.warn("Skipping corrupt execution JSON in listEligibleExecutions: {}", raw.take(200), e)
+                extractExecutionId(raw)?.let { corruptId ->
+                    removeFromIndexes(corruptId)
+                }
                 null
             }
         }
@@ -335,7 +350,9 @@ class RedisJobStore private constructor(
             now.toEpochMilli().toString(),
             expiresAt.toEpochMilli().toString(),
             leaseDuration.toRedisTtlMillis().toString(),
-            keys.lockPrefix
+            keys.lockPrefix,
+            keys.jobPendingPrefix,
+            keys.jobActivePrefix
         )
         claimed == 1L
     }
@@ -401,7 +418,9 @@ class RedisJobStore private constructor(
                     ),
                     id,
                     now.toEpochMilli().toString(),
-                    current.scheduledAt.toScore().toString()
+                    current.scheduledAt.toScore().toString(),
+                    keys.jobPendingPrefix,
+                    keys.jobActivePrefix
                 )
                 if (reset == 1L) {
                     count++
@@ -419,7 +438,9 @@ class RedisJobStore private constructor(
             excludeExecutionId?.toString() ?: "",
             Instant.now().toString(),
             keys.executionLocksPrefix,
-            keys.claimLockPrefix
+            keys.claimLockPrefix,
+            keys.jobPendingPrefix,
+            keys.jobActivePrefix
         ).map { UUID.fromString(it) }
     }
 
@@ -469,6 +490,8 @@ class RedisJobStore private constructor(
                         arrayOf(keys.executions, keys.pending, keys.claimed, keys.running),
                         keys.executionLocksPrefix,
                         keys.claimLockPrefix,
+                        keys.jobPendingPrefix,
+                        keys.jobActivePrefix,
                         *chunk.toTypedArray()
                     )
                     totalDeleted += deleted.toInt()
@@ -507,7 +530,8 @@ class RedisJobStore private constructor(
                 replayExecution.scheduledAt.toScore(),
                 Instant.now().toString(),
                 auditError ?: "",
-                hasAuditError
+                hasAuditError,
+                keys.jobPendingPrefix
             ) == 1L
         }
     }
@@ -520,7 +544,7 @@ class RedisJobStore private constructor(
         commands.eval<List<String>>(
             CANCEL_PENDING_BY_JOB_SCRIPT,
             ScriptOutputType.MULTI,
-            arrayOf(keys.executions, keys.pending),
+            arrayOf(keys.executions, keys.pending, keys.jobPending(jobId)),
             jobId,
             Instant.now().toString(),
             error ?: "",
@@ -562,7 +586,9 @@ class RedisJobStore private constructor(
                 keys.claimed,
                 keys.running,
                 keys.executionLocks(execution.id),
-                keys.claimLock(execution.id)
+                keys.claimLock(execution.id),
+                keys.jobPending(execution.jobId),
+                keys.jobActive(execution.jobId)
             ),
             execution.id,
             json.encodeToString(execution),
@@ -575,7 +601,21 @@ class RedisJobStore private constructor(
     }
 
     private fun getStoredExecution(id: UUID): StoredExecution? {
-        return commands.hget(keys.executions, id.toString())?.let { json.decodeFromString<StoredExecution>(it) }
+        val raw = commands.hget(keys.executions, id.toString()) ?: return null
+        return try {
+            json.decodeFromString<StoredExecution>(raw)
+        } catch (e: Exception) {
+            log.warn("Skipping corrupt execution JSON for execution {}: {}", id, raw.take(200), e)
+            null
+        }
+    }
+
+    private fun extractExecutionId(raw: String): String? = try {
+        val obj = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
+        val primitive = obj?.get("id") as? kotlinx.serialization.json.JsonPrimitive
+        if (primitive != null && primitive.isString) primitive.content else null
+    } catch (_: Exception) {
+        null
     }
 
     private fun removeFromIndexes(id: String) {
@@ -658,12 +698,16 @@ class RedisJobStore private constructor(
                         if not raw then
                             redis.call('ZREM', key, id)
                         else
-                            local execution = cjson.decode(raw)
-                            local status = execution['status'] or 'PENDING'
-                            if status ~= expected_status then
+                            local ok, execution = pcall(cjson.decode, raw)
+                            if not ok or type(execution) ~= 'table' then
                                 redis.call('ZREM', key, id)
-                            elseif not filter_jobs or allowed_jobs[execution['jobId']] then
-                                table.insert(jsons, raw)
+                            else
+                                local status = execution['status'] or 'PENDING'
+                                if status ~= expected_status then
+                                    redis.call('ZREM', key, id)
+                                elseif not filter_jobs or allowed_jobs[execution['jobId']] then
+                                    table.insert(jsons, raw)
+                                end
                             end
                         end
                     end
@@ -704,26 +748,39 @@ class RedisJobStore private constructor(
                 redis.call('HSET', KEYS[5], job_id, id)
                 return 0
             end
-            local function hasJobInIndex(zkey)
-                local ids = redis.call('ZRANGE', zkey, 0, -1)
+            local function hasJobInSet(skey, mode)
+                local ids = redis.call('SMEMBERS', skey)
                 for _, existing_id in ipairs(ids) do
                     local raw = redis.call('HGET', KEYS[1], existing_id)
-                    if raw then
-                        local exec = cjson.decode(raw)
-                        local status = exec['status'] or 'PENDING'
-                        if exec['jobId'] == job_id and (status == 'PENDING' or status == 'CLAIMED' or status == 'RUNNING') then
-                            return true
+                    if not raw then
+                        redis.call('SREM', skey, existing_id)
+                    else
+                        local ok, exec = pcall(cjson.decode, raw)
+                        if not ok or type(exec) ~= 'table' then
+                            redis.call('SREM', skey, existing_id)
+                        else
+                            local status = exec['status'] or 'PENDING'
+                            local matches = exec['jobId'] == job_id and (
+                                (mode == 'PENDING' and status == 'PENDING') or
+                                (mode == 'ACTIVE' and (status == 'CLAIMED' or status == 'RUNNING'))
+                            )
+                            if matches then
+                                return true
+                            else
+                                redis.call('SREM', skey, existing_id)
+                            end
                         end
                     end
                 end
                 return false
             end
-            if hasJobInIndex(KEYS[2]) or hasJobInIndex(KEYS[3]) or hasJobInIndex(KEYS[4]) then
+            if hasJobInSet(KEYS[7], 'PENDING') or hasJobInSet(KEYS[8], 'ACTIVE') then
                 return 0
             end
             redis.call('HSET', KEYS[5], job_id, id)
             redis.call('HSET', KEYS[1], id, ARGV[3])
             redis.call('ZADD', KEYS[2], tonumber(ARGV[4]), id)
+            redis.call('SADD', KEYS[7], id)
             return 1
         """
 
@@ -733,10 +790,12 @@ class RedisJobStore private constructor(
             if new_status == 'PENDING' then
                 local existing_raw = redis.call('HGET', KEYS[1], id)
                 if existing_raw then
-                    local existing = cjson.decode(existing_raw)
-                    local existing_status = existing['status'] or 'PENDING'
-                    if existing_status ~= 'PENDING' then
-                        return 0
+                    local ok, existing = pcall(cjson.decode, existing_raw)
+                    if ok and type(existing) == 'table' then
+                        local existing_status = existing['status'] or 'PENDING'
+                        if existing_status ~= 'PENDING' then
+                            return 0
+                        end
                     end
                 end
             end
@@ -745,6 +804,8 @@ class RedisJobStore private constructor(
             redis.call('ZREM', KEYS[2], id)
             redis.call('ZREM', KEYS[3], id)
             redis.call('ZREM', KEYS[4], id)
+            redis.call('SREM', KEYS[7], id)
+            redis.call('SREM', KEYS[8], id)
             local lock_indexes = redis.call('SMEMBERS', KEYS[5])
             for _, lock_index in ipairs(lock_indexes) do
                 redis.call('SREM', lock_index, id)
@@ -753,13 +814,16 @@ class RedisJobStore private constructor(
 
             if new_status == 'PENDING' then
                 redis.call('ZADD', KEYS[2], tonumber(ARGV[4]), id)
+                redis.call('SADD', KEYS[7], id)
                 redis.call('DEL', KEYS[6])
             elseif new_status == 'CLAIMED' then
+                redis.call('SADD', KEYS[8], id)
                 if ARGV[5] ~= '' then
                     redis.call('ZADD', KEYS[3], tonumber(ARGV[5]), id)
                     redis.call('PEXPIRE', KEYS[6], tonumber(ARGV[6]))
                 end
             elseif new_status == 'RUNNING' then
+                redis.call('SADD', KEYS[8], id)
                 if ARGV[5] ~= '' then
                     redis.call('ZADD', KEYS[4], tonumber(ARGV[5]), id)
                     redis.call('PEXPIRE', KEYS[6], tonumber(ARGV[6]))
@@ -785,22 +849,26 @@ class RedisJobStore private constructor(
                     redis.call('SREM', KEYS[2], id)
                     redis.call('DEL', ARGV[3] .. id)
                 else
-                    local execution = cjson.decode(raw)
-                    local status = execution['status'] or 'PENDING'
-                    if status ~= 'CLAIMED' and status ~= 'RUNNING' then
+                    local ok, execution = pcall(cjson.decode, raw)
+                    if not ok or type(execution) ~= 'table' then
                         redis.call('SREM', KEYS[2], id)
                     else
-                        local expires_at = execution['expiresAt']
-                        local unexpired = false
-                        if expires_at == nil or expires_at == cjson.null then
-                            unexpired = true
+                        local status = execution['status'] or 'PENDING'
+                        if status ~= 'CLAIMED' and status ~= 'RUNNING' then
+                            redis.call('SREM', KEYS[2], id)
                         else
-                            local zkey = status == 'CLAIMED' and KEYS[3] or KEYS[4]
-                            local score = redis.call('ZSCORE', zkey, id)
-                            unexpired = score ~= false and tonumber(score) > now_ms
-                        end
-                        if unexpired and id ~= ARGV[1] then
-                            held = 1
+                            local expires_at = execution['expiresAt']
+                            local unexpired = false
+                            if expires_at == nil or expires_at == cjson.null then
+                                unexpired = true
+                            else
+                                local zkey = status == 'CLAIMED' and KEYS[3] or KEYS[4]
+                                local score = redis.call('ZSCORE', zkey, id)
+                                unexpired = score ~= false and tonumber(score) > now_ms
+                            end
+                            if unexpired and id ~= ARGV[1] then
+                                held = 1
+                            end
                         end
                     end
                 end
@@ -812,15 +880,23 @@ class RedisJobStore private constructor(
             local deleted = 0
             local exec_locks_prefix = ARGV[1]
             local claim_lock_prefix = ARGV[2]
-            for i = 3, #ARGV do
+            local job_pending_prefix = ARGV[3]
+            local job_active_prefix = ARGV[4]
+            for i = 5, #ARGV do
                 local id = ARGV[i]
                 local raw = redis.call('HGET', KEYS[1], id)
                 local can_delete = true
+                local job_id = nil
                 if raw then
-                    local execution = cjson.decode(raw)
-                    local status = execution['status'] or 'PENDING'
-                    if status == 'PENDING' or status == 'CLAIMED' or status == 'RUNNING' then
+                    local ok, execution = pcall(cjson.decode, raw)
+                    if not ok or type(execution) ~= 'table' then
                         can_delete = false
+                    else
+                        job_id = execution['jobId']
+                        local status = execution['status'] or 'PENDING'
+                        if status == 'PENDING' or status == 'CLAIMED' or status == 'RUNNING' then
+                            can_delete = false
+                        end
                     end
                 end
                 if can_delete then
@@ -828,6 +904,10 @@ class RedisJobStore private constructor(
                     redis.call('ZREM', KEYS[2], id)
                     redis.call('ZREM', KEYS[3], id)
                     redis.call('ZREM', KEYS[4], id)
+                    if job_id ~= nil and job_id ~= cjson.null then
+                        redis.call('SREM', job_pending_prefix .. job_id, id)
+                        redis.call('SREM', job_active_prefix .. job_id, id)
+                    end
                     local exec_locks_key = exec_locks_prefix .. id
                     local lock_indexes = redis.call('SMEMBERS', exec_locks_key)
                     for _, lock_index in ipairs(lock_indexes) do
@@ -862,7 +942,10 @@ class RedisJobStore private constructor(
                 return 0
             end
 
-            local execution = cjson.decode(execution_json)
+            local ok_exec, execution = pcall(cjson.decode, execution_json)
+            if not ok_exec or type(execution) ~= 'table' then
+                return 0
+            end
             local status = execution['status'] or 'PENDING'
             if status ~= 'CLAIMED' and status ~= 'RUNNING' then
                 return 0
@@ -894,7 +977,10 @@ class RedisJobStore private constructor(
                 return 0
             end
 
-            local execution = cjson.decode(execution_json)
+            local ok_exec, execution = pcall(cjson.decode, execution_json)
+            if not ok_exec or type(execution) ~= 'table' then
+                return 0
+            end
             local job_id = execution['jobId']
             if job_id ~= nil and job_id ~= cjson.null then
                 local job_json = redis.call('HGET', KEYS[7], job_id)
@@ -910,12 +996,12 @@ class RedisJobStore private constructor(
 
             if status == 'PENDING' then
                 claimable = true
-            elseif status == 'CLAIMED' then
-                local score = redis.call('ZSCORE', KEYS[3], id)
-                claimable = score ~= false and tonumber(score) <= tonumber(ARGV[5])
-            elseif status == 'RUNNING' then
-                local score = redis.call('ZSCORE', KEYS[4], id)
-                claimable = score ~= false and tonumber(score) <= tonumber(ARGV[5])
+            elseif status == 'CLAIMED' or status == 'RUNNING' then
+                local redis_time = redis.call('TIME')
+                local redis_now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+                local active_index = status == 'CLAIMED' and KEYS[3] or KEYS[4]
+                local score = redis.call('ZSCORE', active_index, id)
+                claimable = score ~= false and tonumber(score) <= redis_now_ms
             end
 
             if not claimable then
@@ -925,6 +1011,10 @@ class RedisJobStore private constructor(
             redis.call('ZREM', KEYS[2], id)
             redis.call('ZREM', KEYS[3], id)
             redis.call('ZREM', KEYS[4], id)
+            if job_id ~= nil and job_id ~= cjson.null then
+                redis.call('SREM', ARGV[9] .. job_id, id)
+                redis.call('SADD', ARGV[10] .. job_id, id)
+            end
 
             local lock_indexes = redis.call('SMEMBERS', KEYS[6])
             for _, lock_index in ipairs(lock_indexes) do
@@ -959,23 +1049,30 @@ class RedisJobStore private constructor(
                 if not execution_json then
                     redis.call('SREM', KEYS[2], id)
                 elseif id ~= ARGV[1] then
-                    local execution = cjson.decode(execution_json)
-                    local status = execution['status'] or 'PENDING'
-                    if status == 'CLAIMED' or status == 'RUNNING' then
-                        execution['status'] = 'SUPERSEDED'
-                        execution['completedAt'] = ARGV[2]
-                        local execution_locks_key = ARGV[3] .. id
-                        local lock_indexes = redis.call('SMEMBERS', execution_locks_key)
-                        for _, lock_index in ipairs(lock_indexes) do
-                            redis.call('SREM', lock_index, id)
-                        end
+                    local ok_exec, execution = pcall(cjson.decode, execution_json)
+                    if ok_exec and type(execution) == 'table' then
+                        local status = execution['status'] or 'PENDING'
+                        if status == 'CLAIMED' or status == 'RUNNING' then
+                            execution['status'] = 'SUPERSEDED'
+                            execution['completedAt'] = ARGV[2]
+                            local execution_locks_key = ARGV[3] .. id
+                            local lock_indexes = redis.call('SMEMBERS', execution_locks_key)
+                            for _, lock_index in ipairs(lock_indexes) do
+                                redis.call('SREM', lock_index, id)
+                            end
 
-                        redis.call('HSET', KEYS[1], id, cjson.encode(execution))
-                        redis.call('ZREM', KEYS[3], id)
-                        redis.call('ZREM', KEYS[4], id)
-                        redis.call('DEL', execution_locks_key)
-                        redis.call('DEL', ARGV[4] .. id)
-                        table.insert(superseded, id)
+                            redis.call('HSET', KEYS[1], id, cjson.encode(execution))
+                            redis.call('ZREM', KEYS[3], id)
+                            redis.call('ZREM', KEYS[4], id)
+                            local job_id = execution['jobId']
+                            if job_id ~= nil and job_id ~= cjson.null then
+                                redis.call('SREM', ARGV[5] .. job_id, id)
+                                redis.call('SREM', ARGV[6] .. job_id, id)
+                            end
+                            redis.call('DEL', execution_locks_key)
+                            redis.call('DEL', ARGV[4] .. id)
+                            table.insert(superseded, id)
+                        end
                     end
                 end
             end
@@ -990,7 +1087,10 @@ class RedisJobStore private constructor(
                 return 0
             end
 
-            local execution = cjson.decode(execution_json)
+            local ok_exec, execution = pcall(cjson.decode, execution_json)
+            if not ok_exec or type(execution) ~= 'table' then
+                return 0
+            end
             local status = execution['status'] or 'PENDING'
             if status ~= 'CLAIMED' and status ~= 'RUNNING' then
                 return 0
@@ -998,12 +1098,19 @@ class RedisJobStore private constructor(
 
             local active_index = status == 'CLAIMED' and KEYS[3] or KEYS[4]
             local current_expiry = redis.call('ZSCORE', active_index, id)
-            if not current_expiry or tonumber(current_expiry) > tonumber(ARGV[2]) then
+            local redis_time = redis.call('TIME')
+            local redis_now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+            if not current_expiry or tonumber(current_expiry) > redis_now_ms then
                 return 0
             end
 
             redis.call('ZREM', KEYS[3], id)
             redis.call('ZREM', KEYS[4], id)
+            local job_id = execution['jobId']
+            if job_id ~= nil and job_id ~= cjson.null then
+                redis.call('SREM', ARGV[5] .. job_id, id)
+                redis.call('SADD', ARGV[4] .. job_id, id)
+            end
             local lock_indexes = redis.call('SMEMBERS', KEYS[5])
             for _, lock_index in ipairs(lock_indexes) do
                 redis.call('SREM', lock_index, id)
@@ -1027,19 +1134,31 @@ class RedisJobStore private constructor(
                 return 0
             end
 
-            local execution = cjson.decode(execution_json)
+            local ok_exec, execution = pcall(cjson.decode, execution_json)
+            if not ok_exec or type(execution) ~= 'table' then
+                return 0
+            end
             local current_status = execution['status'] or 'PENDING'
+            local current_expiry = redis.call('ZSCORE', KEYS[3], id) or redis.call('ZSCORE', KEYS[4], id)
             if ARGV[9] ~= '' then
                 if (current_status ~= 'CLAIMED' and current_status ~= 'RUNNING') or execution['workerId'] ~= ARGV[9] then
                     return 0
                 end
+                local redis_time = redis.call('TIME')
+                local redis_now_ms = tonumber(redis_time[1]) * 1000 + math.floor(tonumber(redis_time[2]) / 1000)
+                if not current_expiry or tonumber(current_expiry) <= redis_now_ms then
+                    return 0
+                end
             end
-
-            local current_expiry = redis.call('ZSCORE', KEYS[3], id) or redis.call('ZSCORE', KEYS[4], id)
 
             redis.call('ZREM', KEYS[2], id)
             redis.call('ZREM', KEYS[3], id)
             redis.call('ZREM', KEYS[4], id)
+            local job_id = execution['jobId']
+            if job_id ~= nil and job_id ~= cjson.null then
+                redis.call('SREM', ARGV[14] .. job_id, id)
+                redis.call('SREM', ARGV[15] .. job_id, id)
+            end
 
             local lock_indexes = redis.call('SMEMBERS', KEYS[5])
             for _, lock_index in ipairs(lock_indexes) do
@@ -1067,12 +1186,21 @@ class RedisJobStore private constructor(
             local claim_lock_key = ARGV[8] .. id
             if ARGV[2] == 'PENDING' then
                 redis.call('ZADD', KEYS[2], ARGV[6], id)
+                if job_id ~= nil and job_id ~= cjson.null then
+                    redis.call('SADD', ARGV[14] .. job_id, id)
+                end
                 redis.call('DEL', claim_lock_key)
             elseif ARGV[2] == 'CLAIMED' then
+                if job_id ~= nil and job_id ~= cjson.null then
+                    redis.call('SADD', ARGV[15] .. job_id, id)
+                end
                 if current_expiry then
                     redis.call('ZADD', KEYS[3], current_expiry, id)
                 end
             elseif ARGV[2] == 'RUNNING' then
+                if job_id ~= nil and job_id ~= cjson.null then
+                    redis.call('SADD', ARGV[15] .. job_id, id)
+                end
                 if current_expiry then
                     redis.call('ZADD', KEYS[4], current_expiry, id)
                 end
@@ -1099,6 +1227,7 @@ class RedisJobStore private constructor(
                 if not next_blocked and redis.call('HEXISTS', KEYS[1], ARGV[10]) == 0 then
                     redis.call('HSET', KEYS[1], ARGV[10], ARGV[11])
                     redis.call('ZADD', KEYS[2], tonumber(ARGV[12]), ARGV[10])
+                    redis.call('SADD', ARGV[14] .. ARGV[13], ARGV[10])
                 end
             end
 
@@ -1142,6 +1271,7 @@ class RedisJobStore private constructor(
             redis.call('HSET', KEYS[1], dead_id, cjson.encode(execution))
             redis.call('HSET', KEYS[1], replay_id, ARGV[4])
             redis.call('ZADD', KEYS[2], tonumber(ARGV[5]), replay_id)
+            redis.call('SADD', ARGV[9] .. replay_job_id, replay_id)
             return 1
         """
 
@@ -1152,12 +1282,16 @@ class RedisJobStore private constructor(
             local has_error = ARGV[4]
             local claim_lock_prefix = ARGV[5]
             local cancelled = {}
-            local ids = redis.call('ZRANGE', KEYS[2], 0, -1)
+            local ids = redis.call('SMEMBERS', KEYS[3])
             for _, id in ipairs(ids) do
                 local raw = redis.call('HGET', KEYS[1], id)
-                if raw then
+                if not raw then
+                    redis.call('SREM', KEYS[3], id)
+                else
                     local ok, execution = pcall(cjson.decode, raw)
-                    if ok and type(execution) == 'table' then
+                    if not ok or type(execution) ~= 'table' then
+                        redis.call('SREM', KEYS[3], id)
+                    else
                         local status = execution['status'] or 'PENDING'
                         if execution['jobId'] == target_job_id and status == 'PENDING' then
                             execution['status'] = 'CANCELLED'
@@ -1167,8 +1301,11 @@ class RedisJobStore private constructor(
                             end
                             redis.call('HSET', KEYS[1], id, cjson.encode(execution))
                             redis.call('ZREM', KEYS[2], id)
+                            redis.call('SREM', KEYS[3], id)
                             redis.call('DEL', claim_lock_prefix .. id)
                             table.insert(cancelled, id)
+                        else
+                            redis.call('SREM', KEYS[3], id)
                         end
                     end
                 end
@@ -1244,11 +1381,15 @@ private data class RedisKeys(private val namespace: String) {
     val pending = "$namespace:pending"
     val claimed = "$namespace:claimed"
     val running = "$namespace:running"
+    val jobPendingPrefix = "$namespace:job-pending:"
+    val jobActivePrefix = "$namespace:job-active:"
     val lockPrefix = "$namespace:locks:"
     val executionLocksPrefix = "$namespace:execution-locks:"
     val claimLockPrefix = "$namespace:claim-locks:"
     val cleanupLock = "$namespace:cleanup:lock"
 
+    fun jobPending(jobId: String) = "$jobPendingPrefix$jobId"
+    fun jobActive(jobId: String) = "$jobActivePrefix$jobId"
     fun lock(lockKey: String) = "$lockPrefix$lockKey"
     fun executionLocks(id: String) = "$executionLocksPrefix$id"
     fun claimLock(id: String) = "$claimLockPrefix$id"

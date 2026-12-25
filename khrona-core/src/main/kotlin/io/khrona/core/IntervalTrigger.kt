@@ -13,6 +13,11 @@ class IntervalTrigger(
     @Serializable(with = DurationSerializer::class)
     val initialDelay: Duration = Duration.ZERO
 ) : Trigger {
+    init {
+        require(!interval.isZero && !interval.isNegative) { "interval must be positive" }
+        require(!initialDelay.isNegative) { "initialDelay must not be negative" }
+    }
+
     constructor(
         interval: kotlin.time.Duration,
         initialDelay: kotlin.time.Duration = kotlin.time.Duration.ZERO

@@ -110,6 +110,22 @@ class H2JobStoreTest : AbstractJdbcJobStoreTest() {
         assertEquals(emptyList<java.util.UUID>(), store.supersedeExecutionsByLockKey("missing-lock"))
     }
 
+    @Test
+    fun `completeExecution fences stale worker after lease expiry`() = runBlocking {
+        val now = Instant.now()
+        val exec = JobExecution(jobId = "h2-fencing-job", scheduledAt = now.minusSeconds(10))
+        val next = JobExecution(jobId = "h2-fencing-job", scheduledAt = now.plusSeconds(60))
+        store.saveExecution(exec)
+        assertTrue(store.claimExecution(exec.id, "stale-worker", Duration.ofSeconds(-1)))
+        store.updateExecutionStatus(exec.id, ExecutionStatus.RUNNING)
+
+        val completed = store.completeExecution(exec.id, ExecutionStatus.SUCCESS, null, "stale-worker", next)
+
+        assertFalse(completed, "A worker whose lease has expired must not be able to commit completion")
+        assertEquals(ExecutionStatus.RUNNING, store.getExecution(exec.id)?.status)
+        assertNull(store.getExecution(next.id), "A fenced completion must not schedule nextExecution")
+    }
+
     private fun job(id: String) = JobDefinition(
         id = id,
         handler = {},

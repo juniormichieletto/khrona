@@ -82,7 +82,7 @@ dependencies {
     implementation("io.github.juniormichieletto:khrona-store-jdbc:$VERSION")
     implementation("io.github.juniormichieletto:khrona-store-redis:$VERSION")
     implementation("io.github.juniormichieletto:khrona-observability:$VERSION")
-    implementation("org.slf4j:slf4j-simple:2.0.16")
+    implementation("org.slf4j:slf4j-simple:2.0.20")
 }
 
 kotlin {

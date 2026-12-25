@@ -179,4 +179,71 @@ class KhronaKtorTest {
         }
         startApplication()
     }
+
+    @Test
+    fun `scheduler extension does not mutate live config when job validation fails`() = testApplication {
+        application {
+            val original = MemoryJobStore()
+            install(Khrona) {
+                store = original
+                pollingInterval = Duration.ofSeconds(1)
+                pollBatchSize = 100
+            }
+
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking {
+                    scheduler {
+                        pollingInterval = Duration.ofSeconds(2)
+                        pollBatchSize = 10
+                        job("too-fast") {
+                            every(Duration.ofMillis(500))
+                            execute {}
+                        }
+                    }
+                }
+            }
+
+            val config = plugin(Khrona).scheduler.config
+            assertEquals(Duration.ofSeconds(1), config.pollingInterval)
+            assertEquals(100, config.pollBatchSize)
+            assertTrue(config.jobs.isEmpty())
+        }
+    }
+
+    @Test
+    fun `scheduler extension rolls back live config when store registration fails`() = testApplication {
+        application {
+            val original = MemoryJobStore()
+            val failingStore = object : JobStore by original {
+                override suspend fun registerJobDefinition(job: JobDefinition): JobDefinition {
+                    throw RuntimeException("store unavailable")
+                }
+            }
+            install(Khrona) {
+                store = original
+                pollingInterval = Duration.ofSeconds(1)
+                pollBatchSize = 100
+            }
+
+            assertThrows(RuntimeException::class.java) {
+                runBlocking {
+                    scheduler {
+                        store = failingStore
+                        pollingInterval = Duration.ofMillis(500)
+                        pollBatchSize = 42
+                        job("new-job") {
+                            every(Duration.ofSeconds(1))
+                            execute {}
+                        }
+                    }
+                }
+            }
+
+            val config = plugin(Khrona).scheduler.config
+            assertSame(original, config.store)
+            assertEquals(Duration.ofSeconds(1), config.pollingInterval)
+            assertEquals(100, config.pollBatchSize)
+            assertTrue(config.jobs.isEmpty())
+        }
+    }
 }

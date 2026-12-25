@@ -141,17 +141,29 @@ class RetryPolicyBuilder {
 }
 
 class KhronaConfig {
+    @Volatile
     var store: JobStore? = null
+    @Volatile
     var pollingInterval: java.time.Duration = java.time.Duration.ofMillis(1000)
+    @Volatile
     var misfireThreshold: java.time.Duration = java.time.Duration.ofSeconds(60)
+    @Volatile
     var shutdownTimeout: java.time.Duration = java.time.Duration.ofSeconds(25)
+    @Volatile
     var executionLeaseDuration: java.time.Duration = java.time.Duration.ofMinutes(5)
+    @Volatile
     var heartbeatInterval: java.time.Duration? = null
+    @Volatile
     var pollBatchSize: Int = 100
+    @Volatile
     var maxConcurrentExecutions: Int = 100
+    @Volatile
     var observer: KhronaObserver = KhronaObserver.NO_OP
+    @Volatile
     var errorFormatter: ErrorDiagnosticFormatter = ErrorDiagnosticFormatter.DEFAULT
+    @Volatile
     var healthPollFailureThreshold: Int = 2
+    @Volatile
     var deadLetterSamplingInterval: java.time.Duration = java.time.Duration.ofMinutes(1)
     val jobs = mutableListOf<JobDefinition>()
 
@@ -202,6 +214,15 @@ class KhronaConfig {
     }
 
     fun validate() {
+        if (pollingInterval.isNegative || pollingInterval.isZero) {
+            throw IllegalArgumentException("pollingInterval must be positive")
+        }
+        if (misfireThreshold.isNegative) {
+            throw IllegalArgumentException("misfireThreshold must not be negative")
+        }
+        if (shutdownTimeout.isNegative) {
+            throw IllegalArgumentException("shutdownTimeout must not be negative")
+        }
         val effectiveHeartbeat = heartbeatInterval ?: executionLeaseDuration.dividedBy(2)
         if (executionLeaseDuration.isNegative || executionLeaseDuration.isZero) {
             throw IllegalArgumentException("executionLeaseDuration must be positive")
@@ -242,11 +263,17 @@ class KhronaConfig {
 }
 
 class RetentionPolicy {
+    @Volatile
     var enabled: Boolean = true
+    @Volatile
     var maxAge: kotlin.time.Duration = 14.days
+    @Volatile
     var cleanupInterval: kotlin.time.Duration = 1.hours
+    @Volatile
     var cleanupJitter: Double = 0.1
+    @Volatile
     var batchSize: Int = 1000
+    @Volatile
     var statuses: Set<ExecutionStatus> = setOf(
         ExecutionStatus.SUCCESS,
         ExecutionStatus.FAILED,

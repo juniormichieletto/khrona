@@ -305,18 +305,20 @@ class JdbcJobStore(
             "status = ?, error = ?, completed_at = ?"
         }
         val whereClause = if (workerId != null) {
-            "WHERE id = ? AND claimed_by = ? AND (status = 'CLAIMED' OR status = 'RUNNING')"
+            "WHERE id = ? AND claimed_by = ? AND expires_at > ? AND (status = 'CLAIMED' OR status = 'RUNNING')"
         } else {
             "WHERE id = ?"
         }
         val sql = "UPDATE khrona_executions SET $setClause $whereClause"
         conn.prepareStatementWithTimeout(sql).use { stmt ->
+            val now = Instant.now()
             stmt.setString(1, status.name)
             stmt.setString(2, error)
-            stmt.setTimestamp(3, if (status.isTerminal) Timestamp.from(Instant.now()) else null, utcCalendar())
+            stmt.setTimestamp(3, if (status.isTerminal) Timestamp.from(now) else null, utcCalendar())
             stmt.setString(4, id.toString())
             if (workerId != null) {
                 stmt.setString(5, workerId)
+                stmt.setTimestamp(6, Timestamp.from(now), utcCalendar())
             }
             return stmt.executeUpdate() > 0
         }

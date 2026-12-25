@@ -1049,6 +1049,111 @@ class RedisJobStoreTest : JobStoreContract {
         }
     }
 
+    @Test
+    fun `corrupt json in redis does not break polling or scripts`() = runTest {
+        val namespace = "corrupt-json-${UUID.randomUUID()}"
+        val store = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+        val now = Instant.now()
+        val corruptId = UUID.randomUUID()
+        val badSchemaId = UUID.randomUUID()
+        val validPending = JobExecution(
+            jobId = "valid-job",
+            scheduledAt = now.minusSeconds(1),
+            status = ExecutionStatus.PENDING,
+            lockKey = "shared-lock"
+        )
+        store.saveExecution(validPending)
+
+        RedisClient.create(redisUri()).use { client ->
+            client.connect().use { conn ->
+                val sync = conn.sync()
+                val score = now.minusSeconds(2).toEpochMilli().toDouble()
+                // Malformed JSON that fails cjson.decode
+                sync.hset("$namespace:executions", corruptId.toString(), "{not-valid-json")
+                sync.zadd("$namespace:pending", score, corruptId.toString())
+                sync.zadd("$namespace:claimed", score, corruptId.toString())
+                sync.sadd("$namespace:locks:shared-lock", corruptId.toString())
+                sync.sadd("$namespace:execution-locks:$corruptId", "$namespace:locks:shared-lock")
+                // Valid JSON that fails StoredExecution decoding in Kotlin
+                sync.hset("$namespace:executions", badSchemaId.toString(), """{"id":"$badSchemaId","jobId":"bad-job","status":"BOGUS","scheduledAt":"${now.minusSeconds(2)}"}""")
+                sync.zadd("$namespace:pending", score, badSchemaId.toString())
+            }
+        }
+
+        // listEligibleExecutions must skip corrupt records and return the valid execution
+        val eligible = store.listEligibleExecutions(now, 10)
+        assertEquals(listOf(validPending.id), eligible.map { it.id })
+
+        // Other Lua scripts must not crash on the corrupt record
+        assertFalse(store.claimExecution(corruptId, "worker-1", Duration.ofMinutes(1)))
+        assertFalse(store.heartbeat(corruptId, "worker-1", Duration.ofMinutes(1)))
+        assertFalse(store.updateExecutionStatus(corruptId, ExecutionStatus.SUCCESS, null, "worker-1"))
+        assertFalse(store.isLockHeld("shared-lock"))
+        assertEquals(0, store.resetExpiredExecutions(now))
+        assertTrue(store.supersedeExecutionsByLockKey("shared-lock").isEmpty())
+        assertTrue(store.seedInitialExecution(JobExecution(jobId = "new-seed-job", scheduledAt = now)))
+        store.saveExecution(JobExecution(id = corruptId, jobId = "corrupt-overwrite", scheduledAt = now, status = ExecutionStatus.PENDING))
+    }
+
+    @Test
+    fun `completeExecution fences stale worker after lease expiry`() = runTest {
+        val store = createStore()
+        val now = Instant.now()
+        val exec = JobExecution(
+            jobId = "redis-fencing-job",
+            scheduledAt = now.minusSeconds(10),
+            status = ExecutionStatus.RUNNING,
+            workerId = "stale-worker",
+            startedAt = now.minusSeconds(5),
+            expiresAt = now.minusSeconds(1)
+        )
+        val next = JobExecution(jobId = "redis-fencing-job", scheduledAt = now.plusSeconds(60))
+        store.saveExecution(exec)
+
+        val completed = store.completeExecution(exec.id, ExecutionStatus.SUCCESS, null, "stale-worker", next)
+
+        assertFalse(completed, "A worker whose lease has expired must not be able to commit completion")
+        assertEquals(ExecutionStatus.RUNNING, store.getExecution(exec.id)?.status)
+        assertNull(store.getExecution(next.id), "A fenced completion must not schedule nextExecution")
+    }
+
+    @Test
+    fun `resetExpiredExecutions enforces redis server time against future client now`() = runTest {
+        val store = createStore()
+        val now = Instant.now()
+        val live = JobExecution(jobId = "server-time-job", scheduledAt = now.minusSeconds(1))
+        store.saveExecution(live)
+        assertTrue(store.claimExecution(live.id, "worker-1", Duration.ofMinutes(5)))
+
+        val resetCount = store.resetExpiredExecutions(now.plusSeconds(600))
+
+        assertEquals(0, resetCount, "Future client clock must not reset a lease that is still live on Redis server TIME")
+        assertEquals(ExecutionStatus.CLAIMED, store.getExecution(live.id)?.status)
+    }
+
+    @Test
+    fun `seedInitialExecution and cancelPendingExecutions use per-job indexes without full ZRANGE scan`() = runTest {
+        val namespace = "per-job-idx-${UUID.randomUUID()}"
+        val store = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+        val now = Instant.now()
+        val seeded = JobExecution(jobId = "indexed-job", scheduledAt = now)
+        assertTrue(store.seedInitialExecution(seeded))
+        assertFalse(store.seedInitialExecution(JobExecution(jobId = "indexed-job", scheduledAt = now)))
+
+        val extra = JobExecution(jobId = "indexed-job", scheduledAt = now.plusSeconds(5))
+        store.saveExecution(extra)
+        val cancelled = store.cancelPendingExecutions("indexed-job", "cancelled")
+        assertEquals(setOf(seeded.id, extra.id), cancelled.toSet())
+        assertTrue(store.seedInitialExecution(JobExecution(jobId = "indexed-job", scheduledAt = now)))
+
+        val scripts = listOf("SEED_INITIAL_EXECUTION_SCRIPT", "CANCEL_PENDING_BY_JOB_SCRIPT")
+        for (name in scripts) {
+            val field = RedisJobStore::class.java.getDeclaredField(name).apply { isAccessible = true }
+            val lua = field.get(null) as String
+            assertFalse(lua.contains("ZRANGE"), "$name must not perform O(N) ZRANGE full-index scans")
+        }
+    }
+
     @AfterEach
     fun tearDown() {
         stores.forEach { it.close() }

@@ -84,12 +84,25 @@ dependencies {
     // implementation("io.github.juniormichieletto:khrona-observability:0.7.0")
 
     // When using JDBC, add the driver for your database:
-    runtimeOnly("org.postgresql:postgresql:42.7.5")           // PostgreSQL
+    runtimeOnly("org.postgresql:postgresql:42.7.15")          // PostgreSQL
     // runtimeOnly("com.mysql:mysql-connector-j:9.2.0")       // MySQL
-    // runtimeOnly("com.oracle.database.jdbc:ojdbc11:23.6.0.24.10") // Oracle
-    // runtimeOnly("com.h2database:h2:2.3.232")               // H2
+    // runtimeOnly("com.oracle.database.jdbc:ojdbc11:23.26.4.0.0") // Oracle
+    // runtimeOnly("com.h2database:h2:2.6.260")               // H2
 }
 ```
+
+## Upgrading to 1.0.0
+
+When upgrading from `0.7.0` to `1.0.0`, review these breaking changes (see [CHANGELOG.md](CHANGELOG.md) for full details):
+
+- **`MemoryJobStore` payload normalization:** `MemoryJobStore` now validates and normalizes payloads via `PayloadCodec` identically to `JdbcJobStore` and `RedisJobStore`:
+  - `Byte`/`Short`/`Int` normalize to `Long`; `Float` normalizes to `Double`.
+  - `Iterable` (including `Set`) becomes an unmodifiable `List<Any?>`; `Map<String, *>` becomes an unmodifiable `Map<String, Any?>`.
+  - Non-finite numbers (`NaN`, `Infinity`), `BigDecimal`/`BigInteger`, cyclic references, excessive nesting (`> 64`), non-`String` map keys, and arbitrary runtime objects fail fast with `IllegalArgumentException`.
+  - **Before:** `val count = payload as Int` (or `map["count"] as Int`).
+  - **After:** `val count = (map["count"] as Number).toInt()` or use `@Serializable` classes with `PayloadCodec.toPayload(...)` and `ExecutionContext.decodePayload<MyPayload>()`.
+- **`HikariCP` removed from `khrona-store-jdbc` runtime dependencies:** Supply any `javax.sql.DataSource` explicitly in your application dependencies (for example, `implementation("com.zaxxer:HikariCP:6.2.1")`).
+- **Encapsulation and dependency boundaries:** `HandlerRegistry` is now `internal`; `cron-utils` is now `implementation` in `khrona-core`; `ktor-server-core` (`khrona-ktor`) and `lettuce-core` (`khrona-store-redis`) are declared as `api`.
 
 ## Upgrading to 0.6.0
 
@@ -343,7 +356,7 @@ Only one node will claim and execute the job at a time if `concurrencyPolicy = C
 
 Khrona includes an opt-in end-to-end test suite (`@Tag("e2e")`) that is excluded from standard `./gradlew test` runs. For each backend (`MemoryJobStore`, `JdbcJobStore` with PostgreSQL, and `RedisJobStore`), the suite:
 
-1. Publishes all Khrona modules (`khrona-core`, `khrona-ktor`, `khrona-store-memory`, `khrona-store-jdbc`, `khrona-store-redis`) to `mavenLocal()`.
+1. Publishes all Khrona modules (`khrona-core`, `khrona-ktor`, `khrona-store-memory`, `khrona-store-jdbc`, `khrona-store-redis`, `khrona-observability`) to `mavenLocal()`.
 2. Starts a Docker container and scaffolds a brand-new Ktor application from scratch using the official Ktor CLI generator (`ktor new`).
 3. Configures `khrona-ktor` and the target `JobStore` inside the generated project, boots the Ktor server (`./gradlew run`), and verifies one-time/interval/manual execution, cron registration, structured payloads, MDC `correlationId` propagation, retries, timeouts (`DEAD_LETTERED`), concurrency policies (`FORBID`, `REPLACE`), misfire handling (`IGNORE`), retention cleanup, stale recovery, and lease/status-transition fencing over HTTP.
 
@@ -625,11 +638,11 @@ dependencies {
     implementation("io.github.juniormichieletto:khrona-observability:0.7.0")
 
     // If using MicrometerKhronaObserver:
-    implementation("io.micrometer:micrometer-core:1.14.5")
+    implementation("io.micrometer:micrometer-core:1.18.1")
 
     // If using OpenTelemetryKhronaObserver (both API and Kotlin extension are required at runtime):
-    implementation("io.opentelemetry:opentelemetry-api:1.47.0")
-    implementation("io.opentelemetry:opentelemetry-extension-kotlin:1.47.0")
+    implementation("io.opentelemetry:opentelemetry-api:1.69.1")
+    implementation("io.opentelemetry:opentelemetry-extension-kotlin:1.69.1")
 }
 ```
 
@@ -648,6 +661,9 @@ val config = Khrona {
     addObserver(micrometerObserver)
     addObserver(otelObserver) // Creates "khrona.job.execute" spans and propagates coroutine context
 }
+
+// On application shutdown, close OpenTelemetryKhronaObserver to unregister its dead-letter gauge callback:
+// otelObserver.close()
 ```
 
 To keep time-series cardinality strictly bounded, built-in metric tags/attributes only use bounded dimensions (`job_id`, `outcome`, `error_type`, `reason`, `policy`, `operation`, `status`, `clean`). Unbounded identifiers (`executionId`, `correlationId`, `workerId`, dynamic `lockKey`, and raw error messages) never appear as metric labels and belong exclusively in logs and `OpenTelemetryKhronaObserver` trace spans (`khrona.execution.id`, `khrona.job.id`, `khrona.attempt`, `khrona.scheduled_at`, `khrona.correlation_id`).
@@ -963,7 +979,7 @@ For JDBC, the main database access points are:
 - [x] **v0.7.0:** Production readiness hardening (atomic follow-ups, initial seeding, query-side candidate filtering, dual-clock lease watchdog, dynamic store binding, bounded concurrency, MySQL DATETIME(6), UTC calendars).
 - [x] **Core Job Management API & ExecutionContext:** `listJobOverviews`, `getJobOverview`, `listJobHistory`, `listExecutions`, `startJob`, persistent `pauseJob`/`resumeJob`, local `stopExecution`/`stopJob` (`ExecutionStatus.CANCELLED`), and `ExecutionContext` with cooperative shutdown `checkpoint()`.
 - [x] **Observability & Health (OBS-1):** Zero-dependency `KhronaObserver` SPI, `ErrorDiagnosticFormatter` diagnostics/redaction, `ObservableJobStore`, `Scheduler.health()` & `JobStore.checkHealth()` readiness/recovery, and optional `khrona-observability` (`MicrometerKhronaObserver`, `OpenTelemetryKhronaObserver`).
-- [ ] **Future:** Lock inspection, further production hardening, testkit improvements, adaptive delay, and operator ergonomics (DLQ replay, job reconciliation, cross-node stop).
+- [ ] **Future:** Lock inspection, further production hardening, testkit improvements, adaptive delay, and cross-node stop.
 - [ ] **v0.8:** Android SQLite storage support.
 
 ## License

@@ -54,4 +54,37 @@ class TimeoutTest {
         
         scheduler.stop()
     }
+
+    @Test
+    fun `should coerce positive sub-millisecond timeout to at least 1ms instead of 0ms`() = runTest {
+        val clock = SchedulerTest.TestClock(testScheduler)
+        val store = MockJobStore(clock)
+        val handlerCompleted = AtomicBoolean(false)
+
+        val config = KhronaConfig().apply {
+            this.store = store
+            this.pollingInterval = Duration.ofMillis(100)
+            job("sub-ms-timeout-job") {
+                once()
+                timeout = Duration.ofNanos(500_000) // 0.5ms -> toMillis() is 0
+                retry {
+                    maxAttempts = 1
+                }
+                execute {
+                    handlerCompleted.set(true)
+                }
+            }
+        }
+
+        val scheduler = Scheduler(config, backgroundScope, clock)
+        scheduler.start()
+        advanceTimeBy(500)
+
+        val execution = store.executions.values.find { it.jobId == "sub-ms-timeout-job" && it.attempt == 0 }
+        assertNotNull(execution)
+        assertTrue(handlerCompleted.get(), "Handler should execute instead of immediately failing with withTimeout(0)")
+        assertEquals(ExecutionStatus.SUCCESS, execution?.status)
+
+        scheduler.stop()
+    }
 }

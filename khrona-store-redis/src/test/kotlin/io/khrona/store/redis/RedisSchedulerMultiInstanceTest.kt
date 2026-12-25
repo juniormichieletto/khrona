@@ -349,9 +349,7 @@ class RedisSchedulerMultiInstanceTest {
         val successScheduledAt = Instant.now().minusMillis(500)
         val failureScheduledAt = Instant.now().minusMillis(500)
         val successNext = successJob.trigger.nextExecutionTime(successScheduledAt.plusMillis(1))!!
-            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         val failureNext = failureJob.trigger.nextExecutionTime(failureScheduledAt.plusMillis(1))!!
-            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         store.saveJob(successJob)
         store.saveJob(failureJob)
         store.saveExecution(JobExecution(id = successExecutionId, jobId = successJob.id, scheduledAt = successScheduledAt))

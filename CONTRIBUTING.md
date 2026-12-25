@@ -18,7 +18,7 @@ By participating in this project, you are expected to uphold our standards for a
 - Provide a clear and detailed explanation of the proposed feature and why it would be useful.
 
 ### Pull Requests
-1. **Fork** the repository and create your branch from `master`.
+1. **Fork** the repository and create your branch from `main`.
 2. **Write tests** for your changes. We follow a strict **TDD** (Test-Driven Development) approach.
 3. Ensure the full test suite passes: `./gradlew test`.
 4. Follow the existing **Kotlin coding style** and project conventions.
@@ -31,6 +31,8 @@ By participating in this project, you are expected to uphold our standards for a
 - `khrona-ktor`: Ktor plugin and integration.
 - `khrona-store-jdbc`: JDBC-based job storage for persistence.
 - `khrona-store-memory`: In-memory job storage (for testing).
+- `khrona-store-redis`: Redis-based job storage for persistence.
+- `khrona-observability`: Optional Micrometer and OpenTelemetry observer adapters.
 
 ## Development Setup
 
@@ -44,7 +46,7 @@ Khrona uses **Gradle**. To run the full test suite locally, you will need **Dock
 
 When preparing a new release, follow these steps:
 
-1. **Version Bump:** Update the `version` in the `allprojects` block of the root `build.gradle.kts` file.
+1. **Version Bump:** Update `releaseVersion` in the root `build.gradle.kts` file.
 2. **Changelog:** Update `CHANGELOG.md` with a new version section following the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format. Document all `Added`, `Changed`, `Fixed`, and `Removed` items.
 3. **Roadmap:** Update `.specs/project/ROADMAP.md` and the roadmap section in `README.md` to mark completed versions.
 4. **Commit:** Commit all documentation and version changes with a message like `release: vX.Y.Z`.

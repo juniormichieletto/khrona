@@ -233,6 +233,28 @@ class MemoryJobStoreCoverageTest {
         assertNotNull(store.getExecution(afterCutoff.id))
     }
 
+    @Test
+    fun `completeExecution fences stale worker after lease expiry`() = runTest {
+        val store = MemoryJobStore()
+        val now = Instant.now()
+        val exec = JobExecution(
+            jobId = "fencing-job",
+            scheduledAt = now.minusSeconds(10),
+            status = ExecutionStatus.RUNNING,
+            workerId = "stale-worker",
+            startedAt = now.minusSeconds(5),
+            expiresAt = now.minusSeconds(1)
+        )
+        val next = JobExecution(jobId = "fencing-job", scheduledAt = now.plusSeconds(60))
+        store.saveExecution(exec)
+
+        val completed = store.completeExecution(exec.id, ExecutionStatus.SUCCESS, null, "stale-worker", next)
+
+        assertFalse(completed, "A worker whose lease has expired must not be able to commit completion")
+        assertEquals(ExecutionStatus.RUNNING, store.getExecution(exec.id)?.status)
+        assertNull(store.getExecution(next.id), "A fenced completion must not schedule nextExecution")
+    }
+
     private fun job(id: String) = JobDefinition(
         id = id,
         handler = {},

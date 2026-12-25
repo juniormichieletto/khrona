@@ -47,6 +47,7 @@ class Scheduler(
         get() = config.heartbeatInterval ?: config.executionLeaseDuration.dividedBy(2)
     @Volatile
     private var job: Job? = null
+    private val lifecycleLock = Any()
     @Volatile
     private var stopping = false
     @Volatile
@@ -72,17 +73,17 @@ class Scheduler(
     }
 
     fun start() {
-        if (job != null) return
-        stopping = false
-        lastPollAt = null
-        lastSuccessfulPollAt = null
-        consecutivePollFailures.set(0)
-        lastPollErrorType = null
-        log.info("Starting Khrona Scheduler (workerId: $workerId, pollingInterval: ${config.pollingInterval})")
-
         val correlationId = MDC.get("correlationId")
+        val launchedJob = synchronized(lifecycleLock) {
+            if (job != null) return
+            stopping = false
+            lastPollAt = null
+            lastSuccessfulPollAt = null
+            consecutivePollFailures.set(0)
+            lastPollErrorType = null
+            log.info("Starting Khrona Scheduler (workerId: $workerId, pollingInterval: ${config.pollingInterval})")
 
-        job = scope.launch {
+            scope.launch(start = CoroutineStart.LAZY) {
             var jobsInitialized = false
             var lastRecovery = Instant.MIN
             var lastDeadLetterSample = Instant.MIN
@@ -172,7 +173,9 @@ class Scheduler(
                 // without needing a distributed wake-up signal (e.g. Postgres NOTIFY).
                 delay(config.pollingInterval.toMillis())
             }
+            }.also { job = it }
         }
+        launchedJob.start()
     }
 
     suspend fun health(): SchedulerHealth {
@@ -546,10 +549,14 @@ class Scheduler(
         }
     }
 
+    private fun Trigger.preservesSubSecondPrecision(): Boolean =
+        this is IntervalTrigger && (interval.nano != 0 || initialDelay.nano != 0)
+
     private suspend fun handleMisfire(execution: JobExecution, jobDef: JobDefinition, now: Instant, claimOwner: String, store: JobStore) {
         log.info("[${execution.jobId}] Misfire detected (scheduled at ${execution.scheduledAt}), ignoring due to IGNORE policy")
+        val preserveSubSecond = jobDef.trigger.preservesSubSecondPrecision()
         val next = jobDef.trigger.nextExecutionTime(now)
-            ?.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+            ?.let { if (preserveSubSecond) it else it.truncatedTo(java.time.temporal.ChronoUnit.SECONDS) }
         val nextExecution = next?.let {
             val deterministicId = UUID.nameUUIDFromBytes("${jobDef.id}:$it".toByteArray())
             JobExecution(
@@ -693,7 +700,12 @@ class Scheduler(
 
                 invokeAroundSafely(config.observer, executionContext) {
                     if (jobDef.timeout != null) {
-                        withTimeout(jobDef.timeout.toMillis()) {
+                        val timeoutMs = if (!jobDef.timeout.isZero && !jobDef.timeout.isNegative) {
+                            jobDef.timeout.toMillis().coerceAtLeast(1L)
+                        } else {
+                            jobDef.timeout.toMillis()
+                        }
+                        withTimeout(timeoutMs) {
                             executionContext.handler(execution.payload)
                         }
                     } else {
@@ -887,13 +899,14 @@ class Scheduler(
         // when misfired so an overdue FIRE_NOW execution does not replay missed historical occurrences.
         val now = Instant.now(clock)
         val isMisfired = Duration.between(execution.scheduledAt, now) > config.misfireThreshold
+        val preserveSubSecond = jobDef.trigger.preservesSubSecondPrecision()
         val baseline = if (isMisfired) {
-            now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+            if (preserveSubSecond) now else now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
         } else {
             execution.scheduledAt.plusMillis(1)
         }
         val next = jobDef.trigger.nextExecutionTime(baseline)
-            ?.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+            ?.let { if (preserveSubSecond) it else it.truncatedTo(java.time.temporal.ChronoUnit.SECONDS) }
             ?: return null
         val deterministicId = UUID.nameUUIDFromBytes("${jobDef.id}:$next".toByteArray())
         return JobExecution(
@@ -908,9 +921,12 @@ class Scheduler(
     suspend fun stop() {
         val shutdownStartNanos = System.nanoTime()
         log.info("Stopping Khrona Scheduler")
-        stopping = true
-        val pollingJob = job
-        job = null
+        val pollingJob = synchronized(lifecycleLock) {
+            stopping = true
+            val current = job
+            job = null
+            current
+        }
         pollingJob?.cancel() // Stop polling for new jobs
 
         var cleanShutdown = true
@@ -926,22 +942,36 @@ class Scheduler(
                 // Copy by traversal instead of using Kotlin's size-based singleton shortcut.
                 val remainingClaims = mutableMapOf<UUID, ActiveClaim>()
                 activeClaims.forEach { executionId, claim -> remainingClaims[executionId] = claim }
+                val remainingJobs = activeJobs.values.toList()
                 val graceTimeoutMs = (totalTimeoutMs * 0.7).toLong().coerceAtLeast(1L)
-                val completedCleanly = withTimeoutOrNull(graceTimeoutMs) {
-                    log.info("Waiting up to ${graceTimeoutMs}ms for ${activeJobs.size} active jobs to complete...")
-                    activeJobs.values.joinAll()
+                val joinedInTime = withTimeoutOrNull(graceTimeoutMs) {
+                    log.info("Waiting up to ${graceTimeoutMs}ms for ${remainingJobs.size} active jobs to complete...")
+                    remainingJobs.joinAll()
                     true
                 } ?: false
+                val scopeCancelled = !scope.isActive
+                val completedCleanly = joinedInTime && !scopeCancelled
 
                 if (completedCleanly) {
                     log.info("All active jobs completed cleanly during shutdown.")
                 } else {
                     cleanShutdown = false
-                    remainingActiveCount = activeJobs.size
-                    log.warn("Shutdown timeout reached. Cancelling $remainingActiveCount remaining jobs.")
+                    remainingActiveCount = if (joinedInTime) {
+                        remainingClaims.size
+                    } else {
+                        activeJobs.size
+                    }
+                    if (!joinedInTime) {
+                        log.warn("Shutdown timeout reached. Cancelling $remainingActiveCount remaining jobs.")
+                    } else {
+                        log.warn("Scheduler scope was cancelled during shutdown; releasing up to $remainingActiveCount remaining claim(s).")
+                    }
                     activeJobs.values.forEach { it.cancel("Scheduler stopping (timeout)") }
 
-                    val releaseJob = scope.launch(Dispatchers.IO + NonCancellable) {
+                    val releaseTimeoutMs = (totalTimeoutMs - graceTimeoutMs).coerceAtLeast(50L)
+                    // Use an independent scope so shutdown claim release still runs when the caller's scope (e.g. Ktor Application) is already cancelled.
+                    val releaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                    val releaseJob = releaseScope.launch {
                         remainingClaims.forEach { (executionId, claim) ->
                             try {
                                 val currentExec = claim.store.getExecution(executionId)
@@ -961,8 +991,12 @@ class Scheduler(
                             }
                         }
                     }
-                    withTimeoutOrNull((totalTimeoutMs - graceTimeoutMs).coerceAtLeast(50L)) {
-                        releaseJob.join()
+                    try {
+                        withTimeoutOrNull(releaseTimeoutMs) {
+                            releaseJob.join()
+                        }
+                    } finally {
+                        releaseScope.cancel()
                     }
                 }
             }
@@ -999,7 +1033,8 @@ class Scheduler(
             is OneTimeTrigger -> trigger.nextExecutionTime(Instant.EPOCH)
             is IntervalTrigger -> {
                 if (!trigger.initialDelay.isZero) {
-                    now.plus(trigger.initialDelay).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+                    val raw = now.plus(trigger.initialDelay)
+                    if (trigger.preservesSubSecondPrecision()) raw else raw.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
                 } else {
                     trigger.nextExecutionTime(now)
                 }

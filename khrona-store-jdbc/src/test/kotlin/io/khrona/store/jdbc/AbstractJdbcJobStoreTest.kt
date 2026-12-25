@@ -148,7 +148,7 @@ abstract class AbstractJdbcJobStoreTest : JobStoreContract {
 
     @Test
     fun `should survive restart`() = runBlocking {
-        val job = JobDefinition(id = "restart-job", handler = {}, trigger = IntervalTrigger(Duration.ZERO))
+        val job = JobDefinition(id = "restart-job", handler = {}, trigger = IntervalTrigger(Duration.ofMinutes(1)))
         store.saveJob(job)
         
         val execution = JobExecution(
@@ -182,7 +182,7 @@ abstract class AbstractJdbcJobStoreTest : JobStoreContract {
 
     @Test
     fun `should reclaim after lease expires`() = runBlocking {
-        val job = JobDefinition(id = "lease-job", handler = {}, trigger = IntervalTrigger(Duration.ZERO))
+        val job = JobDefinition(id = "lease-job", handler = {}, trigger = IntervalTrigger(Duration.ofMinutes(1)))
         store.saveJob(job)
         
         val execution = JobExecution(jobId = "lease-job", scheduledAt = Instant.now().minusSeconds(60))
@@ -204,7 +204,7 @@ abstract class AbstractJdbcJobStoreTest : JobStoreContract {
     @Test
     fun `should check if lock is held`() = runBlocking {
         val lockKey = "distributed-lock"
-        val job = JobDefinition(id = "lock-job", handler = {}, trigger = IntervalTrigger(Duration.ZERO))
+        val job = JobDefinition(id = "lock-job", handler = {}, trigger = IntervalTrigger(Duration.ofMinutes(1)))
         store.saveJob(job)
         
         val execution = JobExecution(jobId = "lock-job", scheduledAt = Instant.now(), lockKey = lockKey)
@@ -221,7 +221,7 @@ abstract class AbstractJdbcJobStoreTest : JobStoreContract {
 
     @Test
     fun `should heartbeat to extend lease`() = runBlocking {
-        val job = JobDefinition(id = "heartbeat-job", handler = {}, trigger = IntervalTrigger(Duration.ZERO))
+        val job = JobDefinition(id = "heartbeat-job", handler = {}, trigger = IntervalTrigger(Duration.ofMinutes(1)))
         store.saveJob(job)
         
         val execution = JobExecution(jobId = "heartbeat-job", scheduledAt = Instant.now())
