@@ -18,7 +18,7 @@ Every claim generates a unique opaque owner token (`<workerId>:<claimId>`).
 - `heartbeat(id, workerId, leaseDuration)` succeeds **only** when the execution is `CLAIMED`/`RUNNING`, the owner token matches, **and** the lease has not expired.
 - `updateExecutionStatus` and `completeExecution` validate the same owner token atomically.
 - A delayed worker whose lease was expired or reclaimed by another peer is rejected (`false`), preventing split-brain completion, duplicate retry scheduling, or duplicate follow-up runs.
-- In `RedisJobStore`, status transitions, heartbeat renewal, and stale-execution reset execute as single-round-trip Lua scripts validated against both the caller timestamp and Redis server `TIME`.
+- In `RedisJobStore`, claiming, heartbeat renewal, status transitions, and stale-execution reset execute as single-round-trip atomic Lua scripts; heartbeat renewal validates lease expiry against both the caller timestamp and Redis server `TIME`.
 
 ## 3. Lease Clock-Skew Policy
 
@@ -56,3 +56,28 @@ Every claim generates a unique opaque owner token (`<workerId>:<claimId>`).
 - **PostgreSQL / MySQL / Oracle:** Supported multi-node production backends. Failover and partition behavior depend on the database's configured consistency/replication mode; ensure writers connect only to the primary.
 - **Redis (`RedisJobStore`):** Supported on **standalone Redis** or a **single-slot proxy**. `RedisJobStoreConfig.clusterNamespace(namespace)` applies `{...}` hash tags for same-slot Lua execution, but full Redis Cluster routing/failover (multi-shard MOVED/ASK handling across node restarts) is **not** part of the current supported matrix.
 - **Memory (`MemoryJobStore`):** Single-process only (no cross-node coordination or crash persistence).
+
+## 7. Recorded Performance Baseline
+
+Captured on commit `3bd8f56` (`./gradlew :khrona-core:perfTest :khrona-store-jdbc:perfTest :khrona-store-redis:perfTest`, Linux, JDK 21, Docker `29.10.1`):
+
+| Suite | Workload | Result | Avg CPU | p95 CPU | Max Mem |
+| --- | --- | --- | ---: | ---: | ---: |
+| Core (`MemoryJobStore`) | 1000-row backlog drain (`batch=100`, `poll=50ms`) | 677 ms (`1477.1 exec/s`) | — | — | 33 MB |
+| Core (`MemoryJobStore`) | Active load (`100 jobs @ 1s`, `poll=100ms`, `10s`) | `1000` (`99.4 exec/s`) | 2.45% | 8.72% | 46 MB |
+| PostgreSQL (`JdbcJobStore`) | Active load (`100 jobs @ 1s`, `poll=100ms`, `10s`) | `1000` (`99.4 exec/s`) | 7.75% | 22.22% | 55 MB |
+| PostgreSQL (`JdbcJobStore`) | 2-node backlog drain (`1000` rows) | 1906 ms (`524.7 exec/s`) | — | — | 55 MB |
+| PostgreSQL (`JdbcJobStore`) | 15-node cluster drain (`2000` rows) | 6016 ms (`332.4 exec/s`) | 38.12% | 45.24% | 57 MB |
+| Redis (`RedisJobStore`) | Active load (`100 jobs @ 1s`, `poll=100ms`, `10s`) | `1000` (`99.4 exec/s`) | 8.87% | 36.18% | 63 MB |
+| Redis (`RedisJobStore`) | 2-node backlog drain (`1000` rows) | 1504 ms (`664.9 exec/s`) | — | — | 62 MB |
+| Redis (`RedisJobStore`) | 15-node cluster drain (`2000` rows) | 4501 ms (`444.3 exec/s`) | 60.57% | 72.09% | 68 MB |
+
+Idle polling baseline (`10 jobs`, `10s` window per interval):
+
+| Backend | `PT0.1S` (CPU / Mem) | `PT1S` (CPU / Mem) | `PT10S` (CPU / Mem) | `PT1M` (CPU / Mem) |
+| --- | --- | --- | --- | --- |
+| Core (`MemoryJobStore`) | 0.59% / 31 MB | 0.12% / 8 MB | 0.12% / 8 MB | 0.11% / 8 MB |
+| H2 (`JdbcJobStore`) | 1.54% / 51 MB | 0.29% / 20 MB | 0.17% / 18 MB | 0.16% / 19 MB |
+| PostgreSQL (`JdbcJobStore`) | 1.06% / 53 MB | 0.14% / 18 MB | 0.13% / 18 MB | 0.09% / 17 MB |
+| MySQL (`JdbcJobStore`) | 2.19% / 43 MB | 0.25% / 21 MB | 0.27% / 21 MB | 0.17% / 21 MB |
+| Redis (`RedisJobStore`) | 0.62% / 41 MB | 0.19% / 20 MB | 0.13% / 19 MB | 0.12% / 19 MB |

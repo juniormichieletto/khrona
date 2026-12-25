@@ -41,6 +41,16 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$USE_MAVEN_LOCAL" -eq 1 ] && [ -n "$CUSTOM_REPO" ]; then
+  echo "Error: --maven-local and --repo cannot be combined" >&2
+  exit 2
+fi
+
+if ! command -v gradle >/dev/null 2>&1; then
+  echo "Error: 'gradle' CLI is required on PATH to run the standalone consumer smoke test" >&2
+  exit 2
+fi
+
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/khrona-smoke-XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -48,7 +58,7 @@ REPO_BLOCK="mavenCentral()"
 if [ "$USE_MAVEN_LOCAL" -eq 1 ]; then
   REPO_BLOCK=$'mavenLocal()\n    mavenCentral()'
 elif [ -n "$CUSTOM_REPO" ]; then
-  REPO_BLOCK=$'maven { url = uri("'"$CUSTOM_REPO"$'") }\n    mavenCentral()'
+  REPO_BLOCK=$'maven { url = uri(System.getenv("KHRONA_SMOKE_REPO_URL")!!) }\n    mavenCentral()'
 fi
 
 cat > "$TMP_DIR/settings.gradle.kts" <<EOF
@@ -123,4 +133,4 @@ fun main() = runBlocking {
 EOF
 
 echo "Running clean consumer smoke test for Khrona $VERSION in $TMP_DIR..."
-gradle --no-daemon -p "$TMP_DIR" run
+KHRONA_SMOKE_REPO_URL="$CUSTOM_REPO" gradle --no-daemon -p "$TMP_DIR" run

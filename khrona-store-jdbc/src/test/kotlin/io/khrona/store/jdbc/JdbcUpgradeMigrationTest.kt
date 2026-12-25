@@ -836,6 +836,55 @@ class JdbcUpgradeMigrationTest {
         assertEquals(expectedV1Checksum, computeMigrationChecksum(crlfStatements))
         assertEquals(expectedV1Checksum, computeMigrationChecksum(crStatements))
     }
+
+    @Test
+    fun `rolling upgrade coexistence preserves jobs, leases, and one-time markers alongside newer schema history`() = runBlocking {
+        val ds = source()
+        // Step 1: legacy v0.7 database without khrona_schema_history
+        createLegacySchema(ds, H2Dialect())
+        val legacyWriter = JdbcJobStore(ds)
+        val onceJob = JobDefinition(id = "rolling-once", handler = {}, trigger = OneTimeTrigger(Instant.EPOCH))
+        legacyWriter.saveJob(onceJob)
+        val onceExec = JobExecution(jobId = onceJob.id, scheduledAt = Instant.EPOCH)
+        assertTrue(legacyWriter.seedInitialExecution(onceExec))
+        assertTrue(legacyWriter.updateExecutionStatus(onceExec.id, ExecutionStatus.SUCCESS))
+
+        val recurringExec = JobExecution(
+            jobId = "rolling-recurring",
+            scheduledAt = Instant.parse("2026-06-01T12:00:00Z"),
+            correlationId = "rolling-corr-1"
+        )
+        legacyWriter.saveExecution(recurringExec)
+        assertTrue(legacyWriter.claimExecution(recurringExec.id, "v07-node:c1", Duration.ofMinutes(5)))
+
+        // Step 2: candidate node migrates to V1 while v0.7 node still owns the active claim
+        val candidateNode = JdbcJobStore(ds)
+        candidateNode.migrate()
+        assertFalse(candidateNode.heartbeat(recurringExec.id, "candidate-node:c2", Duration.ofMinutes(5)))
+        assertTrue(legacyWriter.heartbeat(recurringExec.id, "v07-node:c1", Duration.ofMinutes(5)))
+
+        // Step 3: simulate a future backward-compatible schema version (v2) already applied during rollback
+        ds.connection.use { c ->
+            c.createStatement().use {
+                it.executeUpdate(
+                    "INSERT INTO khrona_schema_history (version, description, checksum) VALUES (2, 'Future additive column', 'future-sha')"
+                )
+            }
+        }
+        candidateNode.migrate()
+        assertEquals(listOf(1, 2), history(ds).map { it.first })
+
+        // Both v0.7 node and candidate node continue operating safely on the same execution rows
+        assertFalse(candidateNode.seedInitialExecution(onceExec))
+        assertTrue(
+            legacyWriter.completeExecution(
+                id = recurringExec.id,
+                status = ExecutionStatus.SUCCESS,
+                workerId = "v07-node:c1"
+            )
+        )
+        assertEquals(ExecutionStatus.SUCCESS, candidateNode.getExecution(recurringExec.id)?.status)
+    }
 }
 
 internal fun createLegacySchema(ds: DataSource, dialect: JdbcDialect) {

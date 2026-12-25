@@ -8,13 +8,13 @@ For distributed failure guarantees and edge-case semantics, see [Distributed Gua
 
 | Parameter | Default | Guidance |
 | --- | --- | --- |
-| `pollingInterval` | `100ms` (check `KhronaConfig`) | Keep short enough for your lag SLO while avoiding unnecessary DB/Redis load. In large fleets, increase to `250ms`–`1s`. |
-| `pollBatchSize` | `10` | Tune relative to `maxConcurrentExecutions` and average job duration. |
+| `pollingInterval` | `1000ms` | Keep short enough for your lag SLO while avoiding unnecessary DB/Redis load. In large fleets, increase or keep near `1s`. |
+| `pollBatchSize` | `100` | Tune relative to `maxConcurrentExecutions` and average job duration. |
 | `maxConcurrentExecutions` | `100` | Upper bound on active handler coroutines per node. Size to avoid memory/pool exhaustion under bursts. |
-| `executionLeaseDuration` | `30s` | Must exceed **worst-case GC pause + storage round-trip latency + maximum tolerated clock skew** with margin. |
+| `executionLeaseDuration` | `5m` | Must exceed **worst-case GC pause + storage round-trip latency + maximum tolerated clock skew** with margin. |
 | `heartbeatInterval` | `executionLeaseDuration / 2` | Ensures at least one full renewal margin before lease expiry. Do not set too close to `executionLeaseDuration`. |
-| `shutdownTimeout` | `30s` | Must be shorter than your orchestrator's `terminationGracePeriodSeconds` so claims release cleanly before `SIGKILL`. |
-| JDBC pool size | host-owned (`DataSource`) | Khrona does **not** bundle HikariCP. Allocate headroom above `maxConcurrentExecutions` if handlers share the same pool. |
+| `shutdownTimeout` | `25s` | Must be shorter than your orchestrator's `terminationGracePeriodSeconds` (often `30s`) so claims release cleanly before `SIGKILL`. |
+| JDBC pool size | host-owned (`DataSource`) | Khrona does **not** bundle HikariCP. Allocate headroom above `maxConcurrentExecutions` if handlers share the same pool. **Always configure driver-level `connectTimeout` and `socketTimeout`** (e.g., PostgreSQL `?connectTimeout=5&socketTimeout=10`) so frozen/blackholed DB peers fail fast instead of blocking indefinitely on `queryTimeout`. |
 
 ## 2. Monitoring Lag & Health
 
