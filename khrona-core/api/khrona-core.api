@@ -495,6 +495,7 @@ public abstract interface class io/khrona/core/JobStore {
 	public static synthetic fun replayDeadLetterExecution$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecutionIfAbsent (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -525,6 +526,7 @@ public final class io/khrona/core/JobStore$DefaultImpls {
 	public static fun registerJobDefinition (Lio/khrona/core/JobStore;Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun replayDeadLetterExecution (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun replayDeadLetterExecution$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static fun saveExecutionIfAbsent (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun seedInitialExecution (Lio/khrona/core/JobStore;Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun supersedeExecutionsByLockKey$default (Lio/khrona/core/JobStore;Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static synthetic fun updateExecutionStatus$default (Lio/khrona/core/JobStore;Ljava/util/UUID;Lio/khrona/core/ExecutionStatus;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -657,6 +659,7 @@ public final class io/khrona/core/ObservableJobStore : io/khrona/core/JobStore {
 	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecutionIfAbsent (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -850,14 +853,18 @@ public final class io/khrona/core/Scheduler {
 	public final fun restoreJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun resumeJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun start ()V
+	public final fun startJob (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun startJob (Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun startJob$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static synthetic fun startJob$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun stop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun stopExecution (Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun stopJob (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun tombstoneJob (Ljava/lang/String;ZLjava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun tombstoneJob$default (Lio/khrona/core/Scheduler;Ljava/lang/String;ZLjava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun trigger (Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun trigger (Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun trigger$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static synthetic fun trigger$default (Lio/khrona/core/Scheduler;Ljava/lang/String;Ljava/lang/Object;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 

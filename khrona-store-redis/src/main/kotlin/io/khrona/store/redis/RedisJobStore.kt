@@ -156,6 +156,10 @@ class RedisJobStore private constructor(
         saveStoredExecution(execution.toStored())
     }
 
+    override suspend fun saveExecutionIfAbsent(execution: JobExecution): Boolean = inRedisContext {
+        saveStoredExecution(execution.toStored(), ifAbsent = true)
+    }
+
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean = inRedisContext {
         val stored = execution.toStored()
         commands.eval<Long>(
@@ -573,11 +577,11 @@ class RedisJobStore private constructor(
         }
     }
 
-    private fun saveStoredExecution(execution: StoredExecution) {
+    private fun saveStoredExecution(execution: StoredExecution, ifAbsent: Boolean = false): Boolean {
         val expiresScore = execution.expiresAt?.toScore()?.toString() ?: ""
         val ttlMillis = execution.expiresAt?.let { Instant.parse(it).ttlFromNowMillis().toString() } ?: ""
         val lockIndex = execution.lockKey?.let { keys.lock(it) } ?: ""
-        commands.eval<Long>(
+        val result = commands.eval<Long>(
             SAVE_EXECUTION_SCRIPT,
             ScriptOutputType.INTEGER,
             arrayOf(
@@ -596,8 +600,10 @@ class RedisJobStore private constructor(
             execution.scheduledAt.toScore().toString(),
             expiresScore,
             ttlMillis,
-            lockIndex
+            lockIndex,
+            if (ifAbsent) "1" else "0"
         )
+        return result == 1L
     }
 
     private fun getStoredExecution(id: UUID): StoredExecution? {
@@ -787,6 +793,10 @@ class RedisJobStore private constructor(
         private const val SAVE_EXECUTION_SCRIPT = """
             local id = ARGV[1]
             local new_status = ARGV[3]
+            local if_absent = ARGV[8] == '1'
+            if if_absent and redis.call('HEXISTS', KEYS[1], id) == 1 then
+                return 0
+            end
             if new_status == 'PENDING' then
                 local existing_raw = redis.call('HGET', KEYS[1], id)
                 if existing_raw then

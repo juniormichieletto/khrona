@@ -1154,6 +1154,40 @@ interface JobStoreContract {
     }
 
     @Test
+    fun `saveExecutionIfAbsent inserts once and preserves pending payload on duplicate`() = runTest {
+        val store = createStore()
+        val jobId = "idempotency-contract-${UUID.randomUUID()}"
+        val job = JobDefinition(
+            id = jobId,
+            handler = {},
+            trigger = IntervalTrigger(Duration.ofMinutes(1))
+        )
+        store.saveJob(job)
+
+        val executionId = UUID.randomUUID()
+        val first = JobExecution(
+            id = executionId,
+            jobId = jobId,
+            scheduledAt = Instant.now().plusSeconds(60),
+            payload = "first"
+        )
+        val duplicate = JobExecution(
+            id = executionId,
+            jobId = jobId,
+            scheduledAt = Instant.now().plusSeconds(120),
+            payload = "second"
+        )
+
+        assertTrue(store.saveExecutionIfAbsent(first))
+        assertFalse(store.saveExecutionIfAbsent(duplicate))
+
+        val stored = store.getExecution(executionId)
+        assertNotNull(stored)
+        assertEquals("first", stored?.payload)
+        assertEquals(ExecutionStatus.PENDING, stored?.status)
+    }
+
+    @Test
     fun `normalizes structured payloads consistently and rejects unsupported payload types`() = runTest {
         val store = createStore()
         val runId = UUID.randomUUID()

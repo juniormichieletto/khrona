@@ -1064,24 +1064,40 @@ class Scheduler(
      * The job must have been previously registered.
      */
     suspend fun trigger(jobId: String, payload: Any? = null) {
+        trigger(jobId, payload, idempotencyKey = null)
+    }
+
+    /**
+     * Manually triggers a job for immediate execution with an optional [idempotencyKey].
+     *
+     * When [idempotencyKey] is non-null, it must not be blank and is scoped to [jobId].
+     * Repeated calls with the same `(jobId, idempotencyKey)` pair are deduplicated atomically
+     * via [JobStore.saveExecutionIfAbsent] without overwriting the existing execution.
+     */
+    suspend fun trigger(jobId: String, payload: Any? = null, idempotencyKey: String?) {
         val store = this.store
         val jobDef = store.getJob(jobId) ?: throw IllegalArgumentException("Job $jobId not found")
         check(!jobDef.tombstoned) { "Job $jobId is tombstoned" }
-        enqueueManualExecution(jobDef, payload, store)
+        enqueueManualExecution(jobDef, payload, idempotencyKey, store)
     }
 
-    suspend fun startJob(jobId: String, payload: Any? = null): JobControlResult {
+    suspend fun startJob(jobId: String, payload: Any? = null): JobControlResult =
+        startJob(jobId, payload, idempotencyKey = null)
+
+    suspend fun startJob(jobId: String, payload: Any? = null, idempotencyKey: String?): JobControlResult {
         val store = this.store
         val jobDef = store.getJob(jobId)
             ?: return JobControlResult(success = false, reason = "Job '$jobId' not found")
         if (jobDef.tombstoned) {
             return JobControlResult(success = false, reason = "Job '$jobId' is tombstoned")
         }
-        val executionId = enqueueManualExecution(jobDef, payload, store)
-        val reason = if (jobDef.paused) {
-            "Job '$jobId' is paused; execution '$executionId' queued as PENDING until resumed"
-        } else {
-            null
+        val (executionId, inserted) = enqueueManualExecution(jobDef, payload, idempotencyKey, store)
+        val reason = when {
+            !inserted && idempotencyKey != null ->
+                "Duplicate idempotencyKey '$idempotencyKey'; execution '$executionId' already exists"
+            jobDef.paused ->
+                "Job '$jobId' is paused; execution '$executionId' queued as PENDING until resumed"
+            else -> null
         }
         return JobControlResult(
             success = true,
@@ -1090,22 +1106,40 @@ class Scheduler(
         )
     }
 
-    private suspend fun enqueueManualExecution(jobDef: JobDefinition, payload: Any?, store: JobStore): UUID {
+    private suspend fun enqueueManualExecution(
+        jobDef: JobDefinition,
+        payload: Any?,
+        idempotencyKey: String?,
+        store: JobStore
+    ): Pair<UUID, Boolean> {
+        if (idempotencyKey != null) {
+            require(idempotencyKey.isNotBlank()) { "idempotencyKey must not be blank" }
+        }
         val correlationId = MDC.get("correlationId")
         val now = Instant.now(clock).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-        val executionId = UUID.randomUUID()
-        store.saveExecution(
-            JobExecution(
-                id = executionId,
-                jobId = jobDef.id,
-                scheduledAt = now,
-                payload = payload,
-                lockKey = jobDef.lockKey,
-                correlationId = correlationId ?: executionId.toString()
-            )
+        val executionId = if (idempotencyKey != null) {
+            UUID.nameUUIDFromBytes("idempotency:${jobDef.id}:$idempotencyKey".toByteArray(Charsets.UTF_8))
+        } else {
+            UUID.randomUUID()
+        }
+        val execution = JobExecution(
+            id = executionId,
+            jobId = jobDef.id,
+            scheduledAt = now,
+            payload = payload,
+            lockKey = jobDef.lockKey,
+            correlationId = correlationId ?: executionId.toString()
         )
-        safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.MANUAL_TRIGGER) }
-        return executionId
+        val inserted = if (idempotencyKey != null) {
+            store.saveExecutionIfAbsent(execution)
+        } else {
+            store.saveExecution(execution)
+            true
+        }
+        if (inserted) {
+            safeNotify { config.observer.onExecutionScheduled(jobDef.id, ScheduleReason.MANUAL_TRIGGER) }
+        }
+        return executionId to inserted
     }
 
     suspend fun pauseJob(jobId: String): JobControlResult = setJobPaused(jobId, paused = true)

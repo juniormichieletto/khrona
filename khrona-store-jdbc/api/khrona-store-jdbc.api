@@ -66,6 +66,7 @@ public final class io/khrona/store/jdbc/JdbcJobStore : io/khrona/core/JobStore {
 	public fun replayDeadLetterExecution (Ljava/util/UUID;Lio/khrona/core/JobExecution;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun resetExpiredExecutions (Ljava/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveExecutionIfAbsent (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun saveJob (Lio/khrona/core/JobDefinition;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun seedInitialExecution (Lio/khrona/core/JobExecution;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun supersedeExecutionsByLockKey (Ljava/lang/String;Ljava/util/UUID;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

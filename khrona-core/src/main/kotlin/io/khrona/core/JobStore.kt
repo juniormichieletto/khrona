@@ -57,6 +57,19 @@ interface JobStore {
     suspend fun saveExecution(execution: JobExecution)
 
     /**
+     * Atomically persists [execution] only if no execution with [execution.id] already exists.
+     *
+     * Unlike [saveExecution], this must not overwrite an existing `PENDING` execution either.
+     * Built-in stores (`MemoryJobStore`, `JdbcJobStore`, `RedisJobStore`) implement this atomically.
+     * Returns `true` if [execution] was inserted, or `false` if an execution with the same ID already exists.
+     */
+    suspend fun saveExecutionIfAbsent(execution: JobExecution): Boolean {
+        if (getExecution(execution.id) != null) return false
+        saveExecution(execution)
+        return true
+    }
+
+    /**
      * Seeds the initial scheduled execution for a job only if no execution with
      * [execution.id] already exists, no non-terminal (`PENDING`, `CLAIMED`, or `RUNNING`)
      * execution currently exists for [execution.jobId], and any persisted [JobDefinition] for

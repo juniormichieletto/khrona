@@ -166,6 +166,43 @@ class JdbcJobStore(
         }
     }
 
+    override suspend fun saveExecutionIfAbsent(execution: JobExecution): Boolean = inJdbcContext {
+        val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
+        inTransaction { conn ->
+            try {
+                conn.prepareStatementWithTimeout(
+                    """
+                    INSERT INTO khrona_executions (id, job_id, status, scheduled_at, attempt, payload_json, lock_key, correlation_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """.trimIndent()
+                ).use { stmt ->
+                    stmt.setString(1, execution.id.toString())
+                    stmt.setString(2, execution.jobId)
+                    stmt.setString(3, execution.status.name)
+                    stmt.setTimestamp(4, Timestamp.from(execution.scheduledAt), utcCalendar())
+                    stmt.setInt(5, execution.attempt)
+                    stmt.setString(6, payloadJson)
+                    stmt.setString(7, execution.lockKey)
+                    stmt.setString(8, execution.correlationId)
+                    stmt.executeUpdate()
+                }
+                true
+            } catch (e: java.sql.SQLException) {
+                if (isDuplicateKeyException(e)) {
+                    false
+                } else {
+                    throw e
+                }
+            }
+        }
+    }
+
+    private fun isDuplicateKeyException(e: java.sql.SQLException): Boolean {
+        val state = e.sqlState
+        if (state == "23505" || state == "23000") return true
+        return e.errorCode == 1062 || e.errorCode == 1
+    }
+
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean = inJdbcContext {
         val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
         val dialect = getDialect()

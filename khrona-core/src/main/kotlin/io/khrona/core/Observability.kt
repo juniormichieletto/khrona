@@ -306,6 +306,9 @@ class ObservableJobStore(
     override suspend fun saveExecution(execution: JobExecution) =
         observe("saveExecution") { delegate.saveExecution(execution) }
 
+    override suspend fun saveExecutionIfAbsent(execution: JobExecution): Boolean =
+        observe("saveExecutionIfAbsent") { delegate.saveExecutionIfAbsent(execution) }
+
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean =
         observe("seedInitialExecution") { delegate.seedInitialExecution(execution) }
 

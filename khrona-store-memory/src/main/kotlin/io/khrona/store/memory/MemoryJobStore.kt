@@ -48,6 +48,11 @@ class MemoryJobStore : JobStore {
         }
     }
 
+    override suspend fun saveExecutionIfAbsent(execution: JobExecution): Boolean {
+        val normalized = normalizeExecution(execution)
+        return executions.putIfAbsent(normalized.id, normalized) == null
+    }
+
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean {
         val normalized = normalizeExecution(execution)
         return synchronized(executions) {
