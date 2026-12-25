@@ -298,6 +298,351 @@ class KtorGeneratorDockerE2ETest {
         }
     }
 
+    @Test
+    fun `upgrades populated PostgreSQL schema from released 0_7_0 Ktor app to candidate version`() {
+        Network.newNetwork().use { network ->
+            PostgreSQLContainer("postgres:16-alpine")
+                .withNetwork(network)
+                .withNetworkAliases("postgres-db")
+                .withDatabaseName("khrona_upgrade_e2e")
+                .withUsername("khrona")
+                .withPassword("khrona")
+                .use { postgres ->
+                    postgres.start()
+
+                    val v07Deps = """
+                        dependencies {
+                            implementation("io.github.juniormichieletto:khrona-ktor:0.7.0")
+                            implementation("io.github.juniormichieletto:khrona-store-jdbc:0.7.0")
+                            implementation("com.zaxxer:HikariCP:6.2.1")
+                            runtimeOnly("org.postgresql:postgresql:42.7.5")
+                        }
+                    """.trimIndent()
+
+                    var onceId: String
+                    var pendingId: String
+                    var claimedId: String
+
+                    // Step 1: Boot Ktor app with released 0.7.0 artifacts from Maven Central and seed data
+                    createKtorRunnerContainer(
+                        buildBootstrapScript("khrona-upgrade-v07"),
+                        v07Deps,
+                        upgradeSeedV07RoutingSource()
+                    )
+                        .withNetwork(network)
+                        .withEnv("DB_URL", "jdbc:postgresql://postgres-db:5432/khrona_upgrade_e2e")
+                        .withEnv("DB_USER", "khrona")
+                        .withEnv("DB_PASSWORD", "khrona")
+                        .use { v07Container ->
+                            v07Container.start()
+                            val baseUrl = "http://${v07Container.host}:${v07Container.getMappedPort(8080)}"
+                            val seeded = awaitHttpJson("$baseUrl/seeded", expectedStatus = 200, timeout = Duration.ofSeconds(30)) { json ->
+                                json["seeded"]?.jsonPrimitive?.boolean == true
+                            }
+                            onceId = seeded["onceId"]!!.jsonPrimitive.content
+                            pendingId = seeded["pendingId"]!!.jsonPrimitive.content
+                            claimedId = seeded["claimedId"]!!.jsonPrimitive.content
+                        }
+
+                    // Step 2: Boot candidate Ktor app from mavenLocal(), migrate V1, and verify preserved state
+                    val candidateDeps = """
+                        dependencies {
+                            implementation("io.github.juniormichieletto:khrona-ktor:$khronaVersion")
+                            implementation("io.github.juniormichieletto:khrona-store-jdbc:$khronaVersion")
+                            implementation("com.zaxxer:HikariCP:6.2.1")
+                            runtimeOnly("org.postgresql:postgresql:42.7.5")
+                        }
+                    """.trimIndent()
+
+                    createKtorRunnerContainer(
+                        buildBootstrapScript("khrona-upgrade-candidate"),
+                        candidateDeps,
+                        upgradeVerifyCandidateRoutingSource()
+                    )
+                        .withNetwork(network)
+                        .withEnv("DB_URL", "jdbc:postgresql://postgres-db:5432/khrona_upgrade_e2e")
+                        .withEnv("DB_USER", "khrona")
+                        .withEnv("DB_PASSWORD", "khrona")
+                        .withEnv("ONCE_ID", onceId)
+                        .withEnv("PENDING_ID", pendingId)
+                        .withEnv("CLAIMED_ID", claimedId)
+                        .use { candidateContainer ->
+                            candidateContainer.start()
+                            val baseUrl = "http://${candidateContainer.host}:${candidateContainer.getMappedPort(8080)}"
+                            val status = awaitStatus(baseUrl, timeout = Duration.ofSeconds(30)) { json ->
+                                json["verified"]?.jsonPrimitive?.boolean == true
+                            }
+                            assertEquals(1, status["schemaVersion"]?.jsonPrimitive?.int)
+                            assertEquals(true, status["onceNotRerun"]?.jsonPrimitive?.boolean)
+                            assertEquals(true, status["pendingExecuted"]?.jsonPrimitive?.boolean)
+                            assertEquals(true, status["ownerFencingPreserved"]?.jsonPrimitive?.boolean)
+                        }
+                }
+        }
+    }
+
+    @Test
+    fun `two separate Ktor containers share PostgreSQL and surviving node recovers lease after peer stop`() {
+        Network.newNetwork().use { network ->
+            PostgreSQLContainer("postgres:16-alpine")
+                .withNetwork(network)
+                .withNetworkAliases("postgres-db")
+                .withDatabaseName("khrona_multi_node_e2e")
+                .withUsername("khrona")
+                .withPassword("khrona")
+                .use { postgres ->
+                    postgres.start()
+
+                    val deps = """
+                        dependencies {
+                            implementation("io.github.juniormichieletto:khrona-ktor:$khronaVersion")
+                            implementation("io.github.juniormichieletto:khrona-store-jdbc:$khronaVersion")
+                            implementation("com.zaxxer:HikariCP:6.2.1")
+                            runtimeOnly("org.postgresql:postgresql:42.7.5")
+                        }
+                    """.trimIndent()
+
+                    val executionId: String
+                    createKtorRunnerContainer(
+                        buildBootstrapScript("khrona-peer-a"),
+                        deps,
+                        multiNodePeerRoutingSource()
+                    )
+                        .withNetwork(network)
+                        .withEnv("DB_URL", "jdbc:postgresql://postgres-db:5432/khrona_multi_node_e2e")
+                        .withEnv("DB_USER", "khrona")
+                        .withEnv("DB_PASSWORD", "khrona")
+                        .use { nodeA ->
+                            nodeA.start()
+                            val nodeAUrl = "http://${nodeA.host}:${nodeA.getMappedPort(8080)}"
+                            val held = awaitHttpJson("$nodeAUrl/hold", expectedStatus = 200, timeout = Duration.ofSeconds(30)) { json ->
+                                json["held"]?.jsonPrimitive?.boolean == true
+                            }
+                            executionId = held["executionId"]!!.jsonPrimitive.content
+                        }
+
+                    createKtorRunnerContainer(
+                        buildBootstrapScript("khrona-peer-b"),
+                        deps,
+                        multiNodePeerRoutingSource()
+                    )
+                        .withNetwork(network)
+                        .withEnv("DB_URL", "jdbc:postgresql://postgres-db:5432/khrona_multi_node_e2e")
+                        .withEnv("DB_USER", "khrona")
+                        .withEnv("DB_PASSWORD", "khrona")
+                        .use { nodeB ->
+                            nodeB.start()
+                            val nodeBUrl = "http://${nodeB.host}:${nodeB.getMappedPort(8080)}"
+                            val recovered = awaitHttpJson(
+                                "$nodeBUrl/recover?id=$executionId",
+                                expectedStatus = 200,
+                                timeout = Duration.ofSeconds(30)
+                            ) { json ->
+                                json["recovered"]?.jsonPrimitive?.boolean == true
+                            }
+                            assertEquals(true, recovered["staleOwnerRejected"]?.jsonPrimitive?.boolean)
+                            assertEquals("SUCCESS", recovered["finalStatus"]?.jsonPrimitive?.content)
+                        }
+                }
+        }
+    }
+
+    private fun upgradeSeedV07RoutingSource(): String = """
+        package com.example.com
+
+        import com.zaxxer.hikari.HikariConfig
+        import com.zaxxer.hikari.HikariDataSource
+        import io.khrona.core.ExecutionStatus
+        import io.khrona.core.JobDefinition
+        import io.khrona.core.JobExecution
+        import io.khrona.core.OneTimeTrigger
+        import io.khrona.store.jdbc.JdbcJobStore
+        import io.ktor.http.ContentType
+        import io.ktor.server.application.Application
+        import io.ktor.server.response.respondText
+        import io.ktor.server.routing.get
+        import io.ktor.server.routing.routing
+        import kotlinx.coroutines.runBlocking
+        import java.time.Duration
+        import java.time.Instant
+
+        fun Application.configureRouting() {
+            val ds = HikariDataSource(HikariConfig().apply {
+                jdbcUrl = System.getenv("DB_URL")
+                username = System.getenv("DB_USER")
+                password = System.getenv("DB_PASSWORD")
+                driverClassName = "org.postgresql.Driver"
+            })
+            val store = JdbcJobStore(ds)
+            val onceId: String
+            val pendingId: String
+            val claimedId: String
+            runBlocking {
+                store.migrate()
+                val onceJob = JobDefinition(id = "upgrade-once", handler = {}, trigger = OneTimeTrigger(Instant.EPOCH))
+                store.saveJob(onceJob)
+                val onceExec = JobExecution(jobId = onceJob.id, scheduledAt = Instant.EPOCH)
+                check(store.seedInitialExecution(onceExec))
+                check(store.updateExecutionStatus(onceExec.id, ExecutionStatus.SUCCESS))
+                onceId = onceExec.id.toString()
+
+                val pendingExec = JobExecution(jobId = "upgrade-pending", scheduledAt = Instant.parse("2026-01-01T00:00:00Z"), attempt = 1)
+                store.saveExecution(pendingExec)
+                pendingId = pendingExec.id.toString()
+
+                val claimedExec = JobExecution(jobId = "upgrade-claimed", scheduledAt = Instant.parse("2026-01-01T00:00:00Z"))
+                store.saveExecution(claimedExec)
+                check(store.claimExecution(claimedExec.id, "v07-node:c1", Duration.ofHours(1)))
+                claimedId = claimedExec.id.toString()
+            }
+            routing {
+                get("/health") {
+                    call.respondText("{\"status\":\"UP\"}", ContentType.Application.Json)
+                }
+                get("/seeded") {
+                    call.respondText(
+                        ""${'"'}{"seeded":true,"onceId":"${'$'}onceId","pendingId":"${'$'}pendingId","claimedId":"${'$'}claimedId"}""${'"'},
+                        ContentType.Application.Json
+                    )
+                }
+            }
+        }
+    """.trimIndent()
+
+    private fun upgradeVerifyCandidateRoutingSource(): String = """
+        package com.example.com
+
+        import com.zaxxer.hikari.HikariConfig
+        import com.zaxxer.hikari.HikariDataSource
+        import io.khrona.core.ExecutionStatus
+        import io.khrona.core.JobExecution
+        import io.khrona.store.jdbc.JdbcJobStore
+        import io.ktor.http.ContentType
+        import io.ktor.server.application.Application
+        import io.ktor.server.response.respondText
+        import io.ktor.server.routing.get
+        import io.ktor.server.routing.routing
+        import kotlinx.coroutines.runBlocking
+        import java.time.Duration
+        import java.time.Instant
+        import java.util.UUID
+
+        fun Application.configureRouting() {
+            val ds = HikariDataSource(HikariConfig().apply {
+                jdbcUrl = System.getenv("DB_URL")
+                username = System.getenv("DB_USER")
+                password = System.getenv("DB_PASSWORD")
+                driverClassName = "org.postgresql.Driver"
+            })
+            val store = JdbcJobStore(ds)
+            val onceId = UUID.fromString(System.getenv("ONCE_ID"))
+            val pendingId = UUID.fromString(System.getenv("PENDING_ID"))
+            val claimedId = UUID.fromString(System.getenv("CLAIMED_ID"))
+            val schemaVersion: Int
+            val onceNotRerun: Boolean
+            val pendingExecuted: Boolean
+            val ownerFencingPreserved: Boolean
+            runBlocking {
+                store.migrate()
+                schemaVersion = ds.connection.use { conn ->
+                    conn.createStatement().use { stmt ->
+                        stmt.executeQuery("SELECT MAX(version) FROM khrona_schema_history").use { rs ->
+                            check(rs.next())
+                            rs.getInt(1)
+                        }
+                    }
+                }
+                store.cleanupCompletedExecutions(Instant.now().plusSeconds(60))
+                onceNotRerun = !store.seedInitialExecution(JobExecution(id = onceId, jobId = "upgrade-once", scheduledAt = Instant.EPOCH))
+
+                pendingExecuted = store.claimExecution(pendingId, "candidate-node:c1", Duration.ofMinutes(1)) &&
+                    store.completeExecution(pendingId, ExecutionStatus.SUCCESS, workerId = "candidate-node:c1")
+
+                ownerFencingPreserved = !store.heartbeat(claimedId, "wrong-owner:c9", Duration.ofMinutes(1)) &&
+                    store.heartbeat(claimedId, "v07-node:c1", Duration.ofMinutes(1))
+            }
+            val verified = schemaVersion == 1 && onceNotRerun && pendingExecuted && ownerFencingPreserved
+            routing {
+                get("/health") {
+                    call.respondText("{\"status\":\"UP\"}", ContentType.Application.Json)
+                }
+                get("/status") {
+                    call.respondText(
+                        ""${'"'}{"verified":${'$'}verified,"schemaVersion":${'$'}schemaVersion,"onceNotRerun":${'$'}onceNotRerun,"pendingExecuted":${'$'}pendingExecuted,"ownerFencingPreserved":${'$'}ownerFencingPreserved}""${'"'},
+                        ContentType.Application.Json
+                    )
+                }
+            }
+        }
+    """.trimIndent()
+
+    private fun multiNodePeerRoutingSource(): String = """
+        package com.example.com
+
+        import com.zaxxer.hikari.HikariConfig
+        import com.zaxxer.hikari.HikariDataSource
+        import io.khrona.core.ExecutionStatus
+        import io.khrona.core.JobDefinition
+        import io.khrona.core.JobExecution
+        import io.khrona.core.OneTimeTrigger
+        import io.khrona.store.jdbc.JdbcJobStore
+        import io.ktor.http.ContentType
+        import io.ktor.http.HttpStatusCode
+        import io.ktor.server.application.Application
+        import io.ktor.server.response.respondText
+        import io.ktor.server.routing.get
+        import io.ktor.server.routing.routing
+        import java.time.Duration
+        import java.time.Instant
+        import java.util.UUID
+
+        fun Application.configureRouting() {
+            val ds = HikariDataSource(HikariConfig().apply {
+                jdbcUrl = System.getenv("DB_URL")
+                username = System.getenv("DB_USER")
+                password = System.getenv("DB_PASSWORD")
+                driverClassName = "org.postgresql.Driver"
+            })
+            val store = JdbcJobStore(ds)
+            routing {
+                get("/health") {
+                    call.respondText("{\"status\":\"UP\"}", ContentType.Application.Json)
+                }
+                get("/hold") {
+                    store.migrate()
+                    store.saveJob(JobDefinition(id = "dist-failover", handler = {}, trigger = OneTimeTrigger(Instant.EPOCH)))
+                    val exec = JobExecution(jobId = "dist-failover", scheduledAt = Instant.now().minusSeconds(5))
+                    store.saveExecution(exec)
+                    val held = store.claimExecution(exec.id, "node-a:c1", Duration.ofMillis(100)) &&
+                        store.updateExecutionStatus(exec.id, ExecutionStatus.RUNNING, workerId = "node-a:c1")
+                    call.respondText(
+                        ""${'"'}{"held":${'$'}held,"executionId":"${'$'}{exec.id}"}""${'"'},
+                        ContentType.Application.Json
+                    )
+                }
+                get("/recover") {
+                    val idParam = call.request.queryParameters["id"]
+                    if (idParam.isNullOrBlank()) {
+                        call.respondText("missing id", status = HttpStatusCode.BadRequest)
+                        return@get
+                    }
+                    val execId = UUID.fromString(idParam)
+                    store.migrate()
+                    val resetCount = store.resetExpiredExecutions(Instant.now().plusSeconds(10))
+                    val reclaimed = resetCount == 1 && store.claimExecution(execId, "node-b:c2", Duration.ofSeconds(30))
+                    val staleRejected = !store.heartbeat(execId, "node-a:c1", Duration.ofSeconds(30)) &&
+                        !store.completeExecution(execId, ExecutionStatus.FAILED, error = "stale", workerId = "node-a:c1")
+                    val completed = reclaimed && store.completeExecution(execId, ExecutionStatus.SUCCESS, workerId = "node-b:c2")
+                    val finalStatus = store.getExecution(execId)?.status?.name ?: "MISSING"
+                    call.respondText(
+                        ""${'"'}{"recovered":${'$'}completed,"staleOwnerRejected":${'$'}staleRejected,"finalStatus":"${'$'}finalStatus"}""${'"'},
+                        ContentType.Application.Json
+                    )
+                }
+            }
+        }
+    """.trimIndent()
+
     private fun createKtorRunnerContainer(
         bootstrapScript: String,
         extraDependenciesBlock: String,
