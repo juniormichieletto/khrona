@@ -23,12 +23,12 @@
 - [x] Implement Reliability Hardening (v0.3.1)
 - [x] Add Production Readiness Hardening implementation plan (v0.3.2)
 - [x] Implement Production Readiness Hardening (v0.3.2)
-- [x] Add Android SQLite Store implementation plan (v0.7)
+- [x] Add Android SQLite Store implementation plan (re-allocated to v0.8 after v0.7.0 shipped hardening)
 - [x] Add Redis Store implementation plan (v0.4)
 - [x] Implement Redis Store (v0.4)
 - [x] Implement Core Job Management API & ExecutionContext
 - [x] Implement Metrics & Tracing / Observability (`OBS-1`)
-- [ ] Implement Android SQLite Store (v0.7)
+- [ ] Implement Android SQLite Store (v0.8)
 
 ## Current Implementation Status
 - **Redis Store (v0.4 -> v0.6.0):** Production-ready (graduated in v0.6.0). Uses Lettuce, `RedisJobStoreConfig`, `RedisJobStoreConfig.clusterNamespace(namespace)`, `KhronaRedisOomException`, single-round-trip atomic Lua scripts across `saveExecution`, `claimExecution`, `heartbeat`, `updateExecutionStatus`, `resetExpiredExecutions`, `listEligibleExecutions`, `isLockHeld`, `supersedeExecutionsByLockKey`, and chunked `cleanupCompletedExecutions` (with `$namespace:cleanup:lock` and automatic orphan/stale index self-healing), verified by `RedisJobStoreTest`, shared `JobStoreContract`, Dockerized Ktor E2E tests, and 1/2/15-node cluster drain benchmarks. `./gradlew clean test` passes.
@@ -37,7 +37,7 @@
 - [x] Implement Core Job Management API (v0.5)
 - [x] Implement Metrics (Micrometer/OpenTelemetry) (v0.5)
 - [ ] Add lock inspection capabilities (v0.5)
-- [ ] Implement Android SQLite Store (v0.7)
+- [ ] Implement Android SQLite Store (v0.8)
 - [ ] Add shutdown/cancellation contract hardening to a future reliability release
 - [ ] Add timezone support, DLQ tooling enhancements, and persisted job reconciliation to future production features
 
@@ -72,7 +72,7 @@
 
 - The six remaining readiness areas and their acceptance evidence are tracked in `docs/1.0-readiness.md`, linked from the roadmap and README.
 - The existing Dockerized Ktor generator suite is the consumer integration baseline for Memory, PostgreSQL, and Redis. New API, observability, operator-control, upgrade, and failure scenarios should extend it alongside focused contract/container tests.
-- Release numbering remains a separate decision; reconcile the proposed reliability release with the existing Android SQLite v0.7 allocation before tagging.
+- Release numbering is reconciled: `v0.7.0` shipped Production Readiness Hardening and Android SQLite is allocated to `v0.8`.
 
 ## Core Job Management API & ExecutionContext (2026-11-24)
 

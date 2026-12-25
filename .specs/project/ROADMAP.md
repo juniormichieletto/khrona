@@ -11,14 +11,14 @@ Detailed deliverables, acceptance evidence, and Dockerized Ktor generator covera
 - [ ] DIST-1: Clock-skew/crash-recovery policy, partitions/failover evidence, soak tests, and blocking/cancellation limits.
 - [ ] REL-1: Test-gated publishing, scanning/security reporting, deployment support matrix, and operations runbook.
 
-The current generated-app E2E baseline covers Memory, PostgreSQL, and Redis via `./gradlew :khrona-ktor:e2eTest`. Extend it as consumer-facing capabilities land, alongside focused contract, upgrade, and failure tests. Release numbering for this work must be reconciled with the Android SQLite v0.7 plan below.
+The current generated-app E2E baseline covers Memory, PostgreSQL, and Redis via `./gradlew :khrona-ktor:e2eTest`. Extend it as consumer-facing capabilities land, alongside focused contract, upgrade, and failure tests. `v0.7.0` shipped Production Readiness Hardening; Android SQLite is allocated to `v0.8` below.
 
 ## Next Tasks
 - [x] Run Redis v0.4 release-readiness review
 - [x] Implement Core Job Management API (v0.5)
 - [x] Implement Metrics (Micrometer/OpenTelemetry) (v0.5)
 - [ ] Add lock inspection capabilities (v0.5)
-- [ ] Implement Android SQLite Store (v0.7)
+- [ ] Implement Android SQLite Store (v0.8)
 
 ## v0.1: Core & In-Memory
 - [x] Project Setup & Module Structure
