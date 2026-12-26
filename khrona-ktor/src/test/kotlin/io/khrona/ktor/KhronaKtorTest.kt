@@ -284,4 +284,30 @@ class KhronaKtorTest {
             assertEquals(setOf("valid-hourly-cron", "one-time"), config.jobs.map { it.id }.toSet())
         }
     }
+
+    @Test
+    fun `scheduler extension allows interval and cron frequency exactly equal to pollingInterval`() = testApplication {
+        application {
+            install(Khrona) {
+                store = MemoryJobStore()
+                pollingInterval = Duration.ofMinutes(1)
+            }
+
+            runBlocking {
+                scheduler {
+                    job("equal-interval") {
+                        every(Duration.ofMinutes(1))
+                        execute {}
+                    }
+                    job("equal-cron") {
+                        cron("* * * * *")
+                        execute {}
+                    }
+                }
+            }
+
+            val config = plugin(Khrona).scheduler.config
+            assertEquals(setOf("equal-interval", "equal-cron"), config.jobs.map { it.id }.toSet())
+        }
+    }
 }
