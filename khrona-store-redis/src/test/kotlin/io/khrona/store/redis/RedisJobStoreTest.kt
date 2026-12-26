@@ -1162,6 +1162,41 @@ class RedisJobStoreTest : JobStoreContract {
         clients.clear()
     }
 
+    @Test
+    fun `extractExecutionId handles valid missing non-string non-object and malformed json`() {
+        val store = RedisJobStore(redisUri(), namespace = "extract-id-${UUID.randomUUID()}").also { stores.add(it) }
+        val id = UUID.randomUUID().toString()
+        assertEquals(id, store.extractExecutionId("""{"id":"$id","status":"PENDING"}"""))
+        assertNull(store.extractExecutionId("""{"status":"PENDING"}"""))
+        assertNull(store.extractExecutionId("""{"id":123}"""))
+        assertNull(store.extractExecutionId("""["not","an","object"]"""))
+        assertNull(store.extractExecutionId("{broken"))
+    }
+
+    @Test
+    fun `listEligibleExecutions logs skips and cleans index for undecodable PENDING json`() = runTest {
+        val namespace = "undecodable-pending-${UUID.randomUUID()}"
+        val store = RedisJobStore(redisUri(), namespace = namespace).also { stores.add(it) }
+        val badId = UUID.randomUUID()
+        val now = Instant.now()
+        RedisClient.create(redisUri()).use { client ->
+            client.connect().use { conn ->
+                val sync = conn.sync()
+                val score = now.minusSeconds(2).toEpochMilli().toDouble()
+                sync.hset(
+                    "$namespace:executions",
+                    badId.toString(),
+                    """{"id":"$badId","jobId":"bad","status":"PENDING","scheduledAt":"not-an-instant"}"""
+                )
+                sync.zadd("$namespace:pending", score, badId.toString())
+            }
+        }
+
+        val eligible = store.listEligibleExecutions(now, limit = 10)
+        assertTrue(eligible.none { it.id == badId })
+        assertNull(redisScoreOrNull(namespace, "pending", badId))
+    }
+
     private fun redisUri(): String = "redis://${redis.host}:${redis.getMappedPort(6379)}"
 
     private fun job(id: String) = JobDefinition(

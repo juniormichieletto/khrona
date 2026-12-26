@@ -246,4 +246,42 @@ class KhronaKtorTest {
             assertTrue(config.jobs.isEmpty())
         }
     }
+
+    @Test
+    fun `scheduler extension validates cron trigger frequency against pollingInterval`() = testApplication {
+        application {
+            install(Khrona) {
+                store = MemoryJobStore()
+                pollingInterval = Duration.ofMinutes(2)
+            }
+
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking {
+                    scheduler {
+                        job("too-frequent-cron") {
+                            cron("* * * * *")
+                            execute {}
+                        }
+                    }
+                }
+            }
+
+            runBlocking {
+                scheduler {
+                    job("valid-hourly-cron") {
+                        cron("0 * * * *")
+                        execute {}
+                    }
+                    job("one-time") {
+                        once()
+                        execute {}
+                    }
+                }
+            }
+
+            val config = plugin(Khrona).scheduler.config
+            assertEquals(2, config.jobs.size)
+            assertEquals(setOf("valid-hourly-cron", "one-time"), config.jobs.map { it.id }.toSet())
+        }
+    }
 }

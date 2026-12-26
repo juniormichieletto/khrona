@@ -616,7 +616,7 @@ class RedisJobStore private constructor(
         }
     }
 
-    private fun extractExecutionId(raw: String): String? = try {
+    internal fun extractExecutionId(raw: String): String? = try {
         val obj = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
         val primitive = obj?.get("id") as? kotlinx.serialization.json.JsonPrimitive
         if (primitive != null && primitive.isString) primitive.content else null

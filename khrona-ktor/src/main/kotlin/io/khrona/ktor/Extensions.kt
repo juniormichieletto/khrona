@@ -56,15 +56,13 @@ private fun validateCandidateJobs(candidate: KhronaConfig, jobs: List<JobDefinit
                 }
             }
             is CronTrigger -> {
-                val next = trigger.nextExecutionTime(now)
-                val following = next?.let { trigger.nextExecutionTime(it.plusMillis(1)) }
-                if (next != null && following != null) {
-                    val gap = Duration.between(next, following)
-                    if (gap < candidate.pollingInterval) {
-                        throw IllegalArgumentException(
-                            "Job ${jobDef.id} has a cron frequency ($gap) smaller than the scheduler polling interval (${candidate.pollingInterval})"
-                        )
-                    }
+                val next = trigger.nextExecutionTime(now) ?: return@forEach
+                val following = trigger.nextExecutionTime(next.plusMillis(1)) ?: return@forEach
+                val gap = Duration.between(next, following)
+                if (gap < candidate.pollingInterval) {
+                    throw IllegalArgumentException(
+                        "Job ${jobDef.id} has a cron frequency ($gap) smaller than the scheduler polling interval (${candidate.pollingInterval})"
+                    )
                 }
             }
             else -> Unit
