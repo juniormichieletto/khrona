@@ -42,6 +42,7 @@ class Scheduler(
     )
 
     private val activeClaims = ConcurrentHashMap<UUID, ActiveClaim>()
+    private val cancelledClaimsPendingRelease = ConcurrentHashMap<UUID, ActiveClaim>()
     private val workerId = UUID.randomUUID().toString()
     private val heartbeatInterval: Duration
         get() = config.heartbeatInterval ?: config.executionLeaseDuration.dividedBy(2)
@@ -461,6 +462,9 @@ class Scheduler(
                             try {
                                 executeJobWithHeartbeat(execution, jobDef, leaseDuration, claim, initialLeaseDeadline)
                             } finally {
+                                if (!scope.isActive) {
+                                    cancelledClaimsPendingRelease[execution.id] = claim
+                                }
                                 activeJobs.remove(execution.id, selfJob)
                                 activeClaims.remove(execution.id, claim)
                             }
@@ -937,11 +941,16 @@ class Scheduler(
                 pollingJob?.join()
             }
 
-            if (activeJobs.isNotEmpty()) {
+            if (activeJobs.isNotEmpty() || cancelledClaimsPendingRelease.isNotEmpty()) {
                 // The last claim can disappear between a size check and reading an entry.
                 // Copy by traversal instead of using Kotlin's size-based singleton shortcut.
                 val remainingClaims = mutableMapOf<UUID, ActiveClaim>()
                 activeClaims.forEach { executionId, claim -> remainingClaims[executionId] = claim }
+                cancelledClaimsPendingRelease.forEach { executionId, claim ->
+                    if (cancelledClaimsPendingRelease.remove(executionId, claim)) {
+                        remainingClaims.putIfAbsent(executionId, claim)
+                    }
+                }
                 val remainingJobs = activeJobs.values.toList()
                 val graceTimeoutMs = (totalTimeoutMs * 0.7).toLong().coerceAtLeast(1L)
                 val joinedInTime = withTimeoutOrNull(graceTimeoutMs) {
@@ -1004,6 +1013,7 @@ class Scheduler(
 
         activeJobs.clear()
         activeClaims.clear()
+        cancelledClaimsPendingRelease.clear()
         val shutdownDuration = elapsedSince(shutdownStartNanos)
         safeNotify { config.observer.onShutdownCompleted(shutdownDuration, cleanShutdown, remainingActiveCount) }
         log.info("Khrona Scheduler stopped")

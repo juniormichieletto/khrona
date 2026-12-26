@@ -172,6 +172,48 @@ class CoreBlockersTest {
     }
 
     @Test
+    fun `stop releases active claims when cancelled handler exits before stop runs`() = runBlocking {
+        val store = MockJobStore()
+        val handlerStarted = CountDownLatch(1)
+        val handlerExited = CountDownLatch(1)
+
+        val config = KhronaConfig().apply {
+            this.store = store
+            this.pollingInterval = Duration.ofMillis(50)
+            this.shutdownTimeout = Duration.ofSeconds(2)
+            job("raced-cancel-job") {
+                once()
+                execute {
+                    handlerStarted.countDown()
+                    try {
+                        delay(10_000)
+                    } finally {
+                        handlerExited.countDown()
+                    }
+                }
+            }
+        }
+
+        val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scheduler = Scheduler(config, appScope)
+        scheduler.start()
+
+        assertTrue(handlerStarted.await(5, TimeUnit.SECONDS), "Handler should have started")
+        appScope.cancel()
+        assertTrue(handlerExited.await(5, TimeUnit.SECONDS), "Handler should have exited after scope cancellation")
+        // Give the execution wrapper coroutine's finally block time to remove from activeJobs/activeClaims.
+        delay(50)
+        scheduler.stop()
+
+        val execution = store.executions.values.first { it.jobId == "raced-cancel-job" }
+        assertEquals(
+            ExecutionStatus.PENDING,
+            execution.status,
+            "Claim must be released to PENDING even when the cancelled handler already exited before stop()"
+        )
+    }
+
+    @Test
     fun `KhronaConfig validate rejects non-positive pollingInterval and negative misfireThreshold or shutdownTimeout`() {
         val zeroPolling = KhronaConfig().apply { pollingInterval = Duration.ZERO }
         assertThrows(IllegalArgumentException::class.java) { zeroPolling.validate() }
