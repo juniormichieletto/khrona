@@ -1,8 +1,23 @@
+buildscript {
+    configurations.matching { it.name == "classpath" }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.apache.tika" && requested.name == "tika-core") {
+                useVersion("3.2.2")
+                because("Patch GHSA-f58c-gq56-vjjf (XXE) in transitive JReleaser dependency")
+            }
+            if (requested.group == "org.codehaus.plexus" && requested.name == "plexus-utils") {
+                useVersion("3.6.1")
+                because("Patch GHSA-6fmv-xxpf-w3cw (directory traversal) in transitive JReleaser dependency")
+            }
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     jacoco
-    id("org.jreleaser") version "1.24.0"
+    id("org.jreleaser") version "1.27.0"
     id("signing")
     id("maven-publish")
 }
