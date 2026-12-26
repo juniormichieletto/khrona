@@ -126,6 +126,15 @@ class H2JobStoreTest : AbstractJdbcJobStoreTest() {
         assertNull(store.getExecution(next.id), "A fenced completion must not schedule nextExecution")
     }
 
+    @Test
+    fun `isDuplicateKeyException matches duplicate-key codes only and not generic 23000 integrity violations`() {
+        assertTrue(store.isDuplicateKeyException(java.sql.SQLException("pg/h2 dup", "23505", 0)))
+        assertTrue(store.isDuplicateKeyException(java.sql.SQLException("mysql dup", "23000", 1062)))
+        assertTrue(store.isDuplicateKeyException(java.sql.SQLException("oracle dup", "23000", 1)))
+        assertFalse(store.isDuplicateKeyException(java.sql.SQLException("generic FK/NOT NULL", "23000", 1452)))
+        assertFalse(store.isDuplicateKeyException(java.sql.SQLException("check constraint", "23514", 0)))
+    }
+
     private fun job(id: String) = JobDefinition(
         id = id,
         handler = {},

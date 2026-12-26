@@ -168,7 +168,7 @@ class JdbcJobStore(
 
     override suspend fun saveExecutionIfAbsent(execution: JobExecution): Boolean = inJdbcContext {
         val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
-        inTransaction { conn ->
+        withWriteConnection { conn ->
             try {
                 conn.prepareStatementWithTimeout(
                     """
@@ -197,11 +197,8 @@ class JdbcJobStore(
         }
     }
 
-    private fun isDuplicateKeyException(e: java.sql.SQLException): Boolean {
-        val state = e.sqlState
-        if (state == "23505" || state == "23000") return true
-        return e.errorCode == 1062 || e.errorCode == 1
-    }
+    internal fun isDuplicateKeyException(e: java.sql.SQLException): Boolean =
+        e.sqlState == "23505" || e.errorCode == 1062 || e.errorCode == 1
 
     override suspend fun seedInitialExecution(execution: JobExecution): Boolean = inJdbcContext {
         val payloadJson = PayloadCodec.encodeToJsonString(execution.payload)
