@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-26
+
 ### Breaking Changes (Upgrading from `0.7.0`)
 - **`MemoryJobStore` payload normalization:** `MemoryJobStore` now validates and normalizes payloads via `PayloadCodec` identically to `JdbcJobStore` and `RedisJobStore`:
   - `Byte`/`Short`/`Int` normalize to `Long`; `Float` normalizes to `Double`.
@@ -18,9 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Encapsulation & dependency boundaries:** `HandlerRegistry` is now `internal`; `cron-utils` is now `implementation` in `khrona-core`; `ktor-server-core` (`khrona-ktor`) and `lettuce-core` (`khrona-store-redis`) are declared as `api`.
 
 ### Added
+- **Idempotent Manual Triggers:** Added binary-compatible overloads `Scheduler.trigger(jobId, payload, idempotencyKey)` and `Scheduler.startJob(jobId, payload, idempotencyKey)` plus `JobStore.saveExecutionIfAbsent(execution): Boolean` (with atomic implementations in `MemoryJobStore`, `JdbcJobStore`, and `RedisJobStore`, and observability pass-through in `ObservableJobStore`). Duplicate keys are scoped per `jobId`, reject blank keys, preserve the original execution/payload, and skip duplicate `onExecutionScheduled` notifications.
 - **API-1 (Stable API & SPI):** Shared `PayloadCodec` (`normalize`, `encodeToJsonString`, `decodeFromJsonString`, `toPayload`, `fromPayload`), `ExecutionContext.decodePayload`, Kotlin ABI validation (`checkKotlinAbi` + checked-in `*/api/*.api` dumps), `:khrona-ktor:compatibilityTest`, and `docs/api-and-compatibility.md`.
 - **UPG-1 (Safe Upgrades):** Immutable V1 baseline migration (`khrona/migrations/V1__baseline.sql`), `khrona_schema_history` tracking with SHA-256 checksum & baseline column validation, PostgreSQL `READ COMMITTED` advisory lock, MySQL session lock/UTC conversion, newer-schema-version tolerance, and `docs/upgrades.md`.
 - **REL-1 (Release & Support Discipline):** Test/ABI/coverage/E2E/mutation-gated `.github/workflows/publish.yml`, `scripts/check-release-version.sh`, `scripts/verify-all.sh`, `SECURITY.md`, `.github/dependabot.yml`, `docs/support-matrix.md`, and `.agents/skills/khrona-verify/SKILL.md`.
+
+### Fixed
+- **Core & Ktor lifecycle hardening:** Preserved sub-second precision for `IntervalTrigger` deterministic IDs; synchronized `Scheduler.start()`/`stop()` transitions; ensured Ktor shutdown releases active claims on an independent scope when the application scope is already cancelled; serialized and validated `Application.scheduler { ... }` updates with rollback on registration failure; validated positive/non-negative durations in `IntervalTrigger` and `KhronaConfig`; coerced positive sub-millisecond `JobDefinition.timeout` values to at least `1ms`.
+- **Storage reliability & fencing:** Wrapped Redis Lua `cjson.decode` calls in `pcall` with warning logs and corrupt-entry eviction; replaced full-index `ZRANGE` scans in `SEED_INITIAL_EXECUTION_SCRIPT` and `CANCEL_PENDING_BY_JOB_SCRIPT` with per-job `job-pending`/`job-active` Redis SET indexes; enforced Redis server time (`redis.call('TIME')`) for claim/reset/completion checks; enforced `expires_at > now` stale-worker completion fencing across `MemoryJobStore`, `JdbcJobStore`, and `RedisJobStore`.
+- **Multi-node notes:** Multi-node `JdbcJobStore` deployments should keep NTP synchronized across nodes (lease timestamps use UTC JVM `Instant.now()` for dialect/timezone safety). Existing Redis rows created prior to per-job `job-pending`/`job-active` indexing are not backfilled automatically.
 
 ## [0.7.0] - 2026-11-16
 

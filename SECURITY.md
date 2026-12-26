@@ -6,6 +6,7 @@ Security fixes are released on the latest supported minor line. Once `1.0.0` is 
 
 | Version | Supported |
 | --- | --- |
+| `1.0.0-rc.x` (release candidate) | Yes (latest RC) |
 | `0.7.x` (pre-1.0) | Yes (latest patch) |
 | `< 0.7.0` | No — upgrade to the latest release |
 

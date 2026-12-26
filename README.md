@@ -70,18 +70,18 @@ repositories {
 
 dependencies {
     // For Ktor integration:
-    implementation("io.github.juniormichieletto:khrona-ktor:0.7.0")
+    implementation("io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1")
     
     // OR for Standalone Kotlin apps (without Ktor):
-    // implementation("io.github.juniormichieletto:khrona-core:0.7.0")
+    // implementation("io.github.juniormichieletto:khrona-core:1.0.0-rc.1")
 
     // Choose your storage backend:
-    implementation("io.github.juniormichieletto:khrona-store-memory:0.7.0") // Dev / testing
-    implementation("io.github.juniormichieletto:khrona-store-jdbc:0.7.0")   // Production JDBC
-    // implementation("io.github.juniormichieletto:khrona-store-redis:0.7.0") // Production Redis store
+    implementation("io.github.juniormichieletto:khrona-store-memory:1.0.0-rc.1") // Dev / testing
+    implementation("io.github.juniormichieletto:khrona-store-jdbc:1.0.0-rc.1")   // Production JDBC
+    // implementation("io.github.juniormichieletto:khrona-store-redis:1.0.0-rc.1") // Production Redis store
 
     // Optional Micrometer & OpenTelemetry adapters (bring your own telemetry dependencies):
-    // implementation("io.github.juniormichieletto:khrona-observability:0.7.0")
+    // implementation("io.github.juniormichieletto:khrona-observability:1.0.0-rc.1")
 
     // When using JDBC, add the driver for your database:
     runtimeOnly("org.postgresql:postgresql:42.7.15")          // PostgreSQL
@@ -635,7 +635,7 @@ Add `khrona-observability` alongside the telemetry stack your application uses (
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.juniormichieletto:khrona-observability:0.7.0")
+    implementation("io.github.juniormichieletto:khrona-observability:1.0.0-rc.1")
 
     // If using MicrometerKhronaObserver:
     implementation("io.micrometer:micrometer-core:1.18.1")
