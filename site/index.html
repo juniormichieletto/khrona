@@ -668,9 +668,9 @@ dependencies {
             <pre tabindex="0"><code id="code-ai-prompt">Install Khrona 1.0.0-rc.1 in this Ktor project:
 
 1. Ensure mavenCentral() is configured in settings.gradle.kts or build.gradle.kts.
-2. Add io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1 and khrona-store-memory:1.0.0-rc.1 (or jdbc/redis if requested).
-3. In the Ktor Application module, install(Khrona) { store = MemoryJobStore() } using io.khrona.* imports, then register a heartbeat job running every(1.minutes).
-4. Run ./gradlew build and confirm the app logs "Starting Khrona Scheduler" and completes the heartbeat job.</code></pre>
+2. Add io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1 and io.github.juniormichieletto:khrona-store-memory:1.0.0-rc.1 (or khrona-store-jdbc / khrona-store-redis if requested).
+3. In the Ktor Application module, import io.khrona.ktor.Khrona, io.khrona.store.memory.MemoryJobStore, and io.khrona.core.* as needed, install(Khrona) { store = MemoryJobStore() }, and register a heartbeat job running every(1.minutes).
+4. Run ./gradlew build to verify compilation, then start the app (e.g., ./gradlew run) and confirm the logs show "Starting Khrona Scheduler" and the heartbeat job completing.</code></pre>
           </div>
         </div>
       </section>
