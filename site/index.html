@@ -99,7 +99,7 @@
           <div class="hero-copy">
             <h1 id="hero-title">Coroutine&#8209;native job scheduling for Kotlin and Ktor.</h1>
             <p class="hero-lead">
-              Durable recurring jobs, Unix cron with timezones, fenced leases, and graceful shutdown — running directly inside your service without a separate broker.
+              Distributed, multi-node job scheduling with durable recurring runs, Unix cron and timezones, fenced leases, and graceful shutdown — running inside your service without a separate broker.
             </p>
             <div class="hero-actions">
               <a class="btn btn-primary" href="#quickstart">Read quickstart</a>
@@ -113,16 +113,20 @@
             </div>
             <dl class="hero-meta">
               <div>
-                <dt>License</dt>
-                <dd>Apache 2.0</dd>
+                <dt>Architecture</dt>
+                <dd>Distributed, multi-node</dd>
+              </div>
+              <div>
+                <dt>Backends</dt>
+                <dd>Memory, JDBC, Redis</dd>
               </div>
               <div>
                 <dt>Distribution</dt>
                 <dd>Maven Central</dd>
               </div>
               <div>
-                <dt>Backends</dt>
-                <dd>Memory, JDBC, Redis</dd>
+                <dt>License</dt>
+                <dd>Apache 2.0</dd>
               </div>
             </dl>
           </div>
@@ -215,44 +219,15 @@
 
           <div class="tabs-shell" data-tabs>
             <div class="tablist" focusgroup="tablist nomemory" role="tablist" aria-label="Quickstart configurations">
-              <button type="button" role="tab" id="tab-gradle" aria-selected="true" focusgroupstart>Gradle dependencies</button>
-              <button type="button" role="tab" id="tab-memory" aria-selected="false">Ktor + Memory</button>
+              <button type="button" role="tab" id="tab-memory" aria-selected="true" focusgroupstart>Ktor + Memory</button>
               <button type="button" role="tab" id="tab-jdbc" aria-selected="false">Ktor + JDBC</button>
               <button type="button" role="tab" id="tab-redis" aria-selected="false">Ktor + Redis</button>
               <button type="button" role="tab" id="tab-standalone" aria-selected="false">Standalone Kotlin</button>
+              <button type="button" role="tab" id="tab-gradle" aria-selected="false">Gradle dependencies</button>
             </div>
 
             <div class="tabpanels">
-              <div role="tabpanel" aria-labelledby="tab-gradle" tabindex="0">
-                <div class="code-card copyable" translate="no">
-                  <span class="copy">
-                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-gradle" aria-label="Copy Gradle dependencies">
-                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
-                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
-                    </button>
-                    <span class="tip" role="status"></span>
-                  </span>
-                  <pre tabindex="0"><code id="code-gradle"><span class="tk-cm">// build.gradle.kts</span>
-repositories {
-    <span class="tk-fn">mavenCentral</span>()
-}
-
-dependencies {
-    <span class="tk-cm">// Ktor plugin (or use khrona-core for standalone Kotlin apps)</span>
-    <span class="tk-fn">implementation</span>(<span class="tk-str">"io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1"</span>)
-
-    <span class="tk-cm">// Choose one storage backend</span>
-    <span class="tk-fn">implementation</span>(<span class="tk-str">"io.github.juniormichieletto:khrona-store-memory:1.0.0-rc.1"</span>)
-    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-store-jdbc:1.0.0-rc.1")</span>
-    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-store-redis:1.0.0-rc.1")</span>
-
-    <span class="tk-cm">// Optional Micrometer &amp; OpenTelemetry adapters</span>
-    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-observability:1.0.0-rc.1")</span>
-}</code></pre>
-                </div>
-              </div>
-
-              <div role="tabpanel" aria-labelledby="tab-memory" hidden="until-found">
+              <div role="tabpanel" aria-labelledby="tab-memory" tabindex="0">
                 <div class="code-card copyable" translate="no">
                   <span class="copy">
                     <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-memory" aria-label="Copy Ktor Memory quickstart">
@@ -295,16 +270,49 @@ dependencies {
                     </button>
                     <span class="tip" role="status"></span>
                   </span>
-                  <pre tabindex="0"><code id="code-jdbc"><span class="tk-kw">import</span> io.khrona.ktor.*
+                  <pre tabindex="0"><code id="code-jdbc"><span class="tk-kw">import</span> io.khrona.core.ConcurrencyPolicy
+<span class="tk-kw">import</span> io.khrona.ktor.*
 <span class="tk-kw">import</span> io.khrona.store.jdbc.JdbcJobStore
 <span class="tk-kw">import</span> io.khrona.store.jdbc.PostgresDialect <span class="tk-cm">// Or MySqlDialect, H2Dialect, OracleDialect</span>
+<span class="tk-kw">import</span> io.ktor.server.application.*
+<span class="tk-kw">import</span> kotlinx.coroutines.launch
 <span class="tk-kw">import</span> kotlinx.coroutines.runBlocking
+<span class="tk-kw">import</span> java.time.ZoneId
+<span class="tk-kw">import</span> kotlin.time.Duration.Companion.minutes
+<span class="tk-kw">import</span> kotlin.time.Duration.Companion.seconds
 
-<span class="tk-kw">val</span> store = <span class="tk-ty">JdbcJobStore</span>(dataSource, <span class="tk-ty">PostgresDialect</span>())
-<span class="tk-fn">runBlocking</span> { store.<span class="tk-fn">migrate</span>() } <span class="tk-cm">// Or manage khrona_jobs / khrona_executions via Flyway</span>
+<span class="tk-kw">fun</span> Application.<span class="tk-fn">module</span>() {
+    <span class="tk-kw">val</span> jdbcStore = <span class="tk-ty">JdbcJobStore</span>(dataSource, <span class="tk-ty">PostgresDialect</span>())
+    <span class="tk-fn">runBlocking</span> { jdbcStore.<span class="tk-fn">migrate</span>() } <span class="tk-cm">// Or manage khrona_* tables via Flyway</span>
 
-<span class="tk-fn">install</span>(Khrona) {
-    <span class="tk-kw">this</span>.store = store
+    <span class="tk-fn">install</span>(Khrona) {
+        store = jdbcStore
+    }
+
+    <span class="tk-fn">launch</span> {
+        <span class="tk-fn">scheduler</span> {
+            <span class="tk-fn">job</span>(<span class="tk-str">"daily-report"</span>) {
+                <span class="tk-fn">cron</span>(<span class="tk-str">"0 9 * * 1-5"</span>, ZoneId.<span class="tk-fn">of</span>(<span class="tk-str">"America/New_York"</span>))
+                concurrencyPolicy = <span class="tk-ty">ConcurrencyPolicy</span>.FORBID
+                retry {
+                    maxAttempts = <span class="tk-num">5</span>
+                    initialDelay = <span class="tk-num">10</span>.seconds
+                    factor = <span class="tk-num">2.0</span>
+                }
+                <span class="tk-fn">execute</span> { payload -&gt;
+                    <span class="tk-fn">println</span>(<span class="tk-str">"Generating report executionId=$executionId payload=$payload"</span>)
+                }
+            }
+
+            <span class="tk-fn">job</span>(<span class="tk-str">"cleanup-sessions"</span>) {
+                <span class="tk-fn">every</span>(<span class="tk-num">15</span>.minutes)
+                <span class="tk-fn">execute</span> {
+                    <span class="tk-fn">checkpoint</span>()
+                    <span class="tk-fn">println</span>(<span class="tk-str">"Cleaning expired sessions…"</span>)
+                }
+            }
+        }
+    }
 }</code></pre>
                 </div>
               </div>
@@ -318,22 +326,55 @@ dependencies {
                     </button>
                     <span class="tip" role="status"></span>
                   </span>
-                  <pre tabindex="0"><code id="code-redis"><span class="tk-kw">import</span> io.khrona.store.redis.RedisJobStore
+                  <pre tabindex="0"><code id="code-redis"><span class="tk-kw">import</span> io.khrona.core.ConcurrencyPolicy
+<span class="tk-kw">import</span> io.khrona.ktor.*
+<span class="tk-kw">import</span> io.khrona.store.redis.RedisJobStore
 <span class="tk-kw">import</span> io.khrona.store.redis.RedisJobStoreConfig
+<span class="tk-kw">import</span> io.ktor.server.application.*
+<span class="tk-kw">import</span> kotlinx.coroutines.launch
 <span class="tk-kw">import</span> java.time.Duration
+<span class="tk-kw">import</span> kotlin.time.Duration.Companion.minutes
+<span class="tk-kw">import</span> kotlin.time.Duration.Companion.seconds
 
-<span class="tk-kw">val</span> store = <span class="tk-ty">RedisJobStore</span>(
-    <span class="tk-ty">RedisJobStoreConfig</span>(
-        redisUri = <span class="tk-str">"redis://localhost:6379"</span>,
-        namespace = <span class="tk-str">"khrona-prod"</span>,
-        commandTimeout = Duration.<span class="tk-fn">ofSeconds</span>(<span class="tk-num">2</span>),
-        autoReconnect = <span class="tk-kw">true</span>,
-        requestQueueSize = <span class="tk-num">10_000</span>
+<span class="tk-kw">fun</span> Application.<span class="tk-fn">module</span>() {
+    <span class="tk-kw">val</span> redisStore = <span class="tk-ty">RedisJobStore</span>(
+        <span class="tk-ty">RedisJobStoreConfig</span>(
+            redisUri = <span class="tk-str">"redis://localhost:6379"</span>,
+            namespace = <span class="tk-str">"khrona-prod"</span>,
+            commandTimeout = Duration.<span class="tk-fn">ofSeconds</span>(<span class="tk-num">2</span>),
+            autoReconnect = <span class="tk-kw">true</span>,
+            requestQueueSize = <span class="tk-num">10_000</span>
+        )
     )
-)
 
-<span class="tk-fn">install</span>(Khrona) {
-    <span class="tk-kw">this</span>.store = store
+    <span class="tk-fn">install</span>(Khrona) {
+        store = redisStore
+    }
+
+    <span class="tk-fn">launch</span> {
+        <span class="tk-fn">scheduler</span> {
+            <span class="tk-fn">job</span>(<span class="tk-str">"webhook-dispatch"</span>) {
+                <span class="tk-fn">every</span>(<span class="tk-num">30</span>.seconds)
+                retry {
+                    maxAttempts = <span class="tk-num">5</span>
+                    initialDelay = <span class="tk-num">5</span>.seconds
+                    factor = <span class="tk-num">2.0</span>
+                }
+                <span class="tk-fn">execute</span> { payload -&gt;
+                    <span class="tk-fn">println</span>(<span class="tk-str">"Dispatching webhook attempt=$attempt payload=$payload"</span>)
+                }
+            }
+
+            <span class="tk-fn">job</span>(<span class="tk-str">"hourly-digest"</span>) {
+                <span class="tk-fn">cron</span>(<span class="tk-str">"0 * * * *"</span>)
+                concurrencyPolicy = <span class="tk-ty">ConcurrencyPolicy</span>.REPLACE
+                timeout = <span class="tk-num">10</span>.minutes
+                <span class="tk-fn">execute</span> {
+                    <span class="tk-fn">println</span>(<span class="tk-str">"Sending hourly digest…"</span>)
+                }
+            }
+        }
+    }
 }</code></pre>
                 </div>
               </div>
@@ -367,6 +408,35 @@ scheduler.<span class="tk-fn">start</span>()
     })
     scheduler.<span class="tk-fn">trigger</span>(<span class="tk-str">"one-time-task"</span>, payload = <span class="tk-str">"Ad-hoc data"</span>)
     scheduler.<span class="tk-fn">stop</span>()
+}</code></pre>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="tab-gradle" hidden="until-found">
+                <div class="code-card copyable" translate="no">
+                  <span class="copy">
+                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-gradle" aria-label="Copy Gradle dependencies">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                  <pre tabindex="0"><code id="code-gradle"><span class="tk-cm">// build.gradle.kts</span>
+repositories {
+    <span class="tk-fn">mavenCentral</span>()
+}
+
+dependencies {
+    <span class="tk-cm">// Ktor plugin (or use khrona-core for standalone Kotlin apps)</span>
+    <span class="tk-fn">implementation</span>(<span class="tk-str">"io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1"</span>)
+
+    <span class="tk-cm">// Choose one storage backend</span>
+    <span class="tk-fn">implementation</span>(<span class="tk-str">"io.github.juniormichieletto:khrona-store-memory:1.0.0-rc.1"</span>)
+    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-store-jdbc:1.0.0-rc.1")</span>
+    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-store-redis:1.0.0-rc.1")</span>
+
+    <span class="tk-cm">// Optional Micrometer &amp; OpenTelemetry adapters</span>
+    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-observability:1.0.0-rc.1")</span>
 }</code></pre>
                 </div>
               </div>
