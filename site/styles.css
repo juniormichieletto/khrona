@@ -669,6 +669,75 @@ a {
   border-block-start: 1px solid var(--border-subtle);
 }
 
+.section-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem 2rem;
+  margin-block-end: 2rem;
+}
+
+.section-header-row .section-header {
+  margin-block-end: 0;
+}
+
+.ai-quick-action {
+  flex: none;
+}
+
+.btn-ai-copy {
+  min-block-size: 38px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.btn-ai-copy:hover {
+  background: var(--bg-hover);
+  border-color: var(--accent-primary);
+}
+
+.btn-ai-copy .icon-check {
+  display: none;
+}
+
+.btn-ai-copy[data-copied] {
+  border-color: var(--status-active);
+  color: var(--status-active);
+}
+
+.btn-ai-copy[data-copied] .icon-copy {
+  display: none;
+}
+
+.btn-ai-copy[data-copied] .icon-check {
+  display: block;
+}
+
+.btn-ai-copy[data-copied] + .tip,
+.btn-ai-copy[data-failed] + .tip {
+  opacity: 1;
+}
+
+.copy .tip--below {
+  inset-block-start: calc(100% + 0.4rem);
+  inset-inline-end: 0;
+  transform: none;
+}
+
 .section-header {
   max-inline-size: 62ch;
   margin-block-end: 2rem;
