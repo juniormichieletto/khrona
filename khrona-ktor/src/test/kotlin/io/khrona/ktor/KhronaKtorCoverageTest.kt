@@ -53,4 +53,25 @@ class KhronaKtorCoverageTest {
             assertEquals(321, plugin(Khrona).scheduler.config.pollingInterval.toMillis())
         }
     }
+
+    @Test
+    fun `scheduler extension allows cron trigger with no upcoming execution time`() = testApplication {
+        application {
+            installKhrona {
+                store = MemoryJobStore()
+                pollingInterval = java.time.Duration.ofMinutes(5)
+            }
+
+            runBlocking {
+                scheduler {
+                    job("never-firing-cron") {
+                        cron("0 0 31 2 *")
+                        execute {}
+                    }
+                }
+            }
+
+            assertEquals(listOf("never-firing-cron"), plugin(Khrona).scheduler.config.jobs.map { it.id })
+        }
+    }
 }
