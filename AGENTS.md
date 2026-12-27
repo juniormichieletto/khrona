@@ -8,7 +8,8 @@
     - Implement the minimal code changes required to make the test pass.
     - Refactor as necessary while keeping the test suite green.
 - **Verification:** Always execute the full test suite after making changes to ensure the project remains functional and no regressions were introduced.
-- **Version Bumping:** Whenever you bump the project version (e.g., in `build.gradle.kts`), you MUST also update all version references in `README.md` to ensure documentation remains synchronized with the release.
+- **Version Bumping:** Whenever you bump the project version (e.g., in `build.gradle.kts`), you MUST also update all version references in `README.md` and `site/index.html` to ensure documentation and the GitHub Pages landing page remain synchronized with the release.
+- **Landing Page Sync (`site/`):** Whenever you add, change, or remove user-facing features, public APIs, storage backends, configuration DSL, observability hooks, or execution lifecycle behavior, review `site/index.html` (and `site/main.js` lifecycle descriptions if applicable) to check whether the GitHub Pages site needs an update. Keep copy concise, accurate, and working in both light and dark themes.
 - **Source Control:** NEVER commit changes automatically. Always wait for explicit user confirmation or a "commit" directive after you have presented your changes for review.
 
 ```bash

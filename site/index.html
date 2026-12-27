@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Khrona — Coroutine-native job scheduling for Kotlin &amp; Ktor</title>
+    <meta
+      name="description"
+      content="Reliable, distributed-safe job scheduling and background execution runtime for Kotlin and Ktor with Memory, JDBC, and Redis backends."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var saved = localStorage.getItem("color-scheme");
+        if (saved === "light" || saved === "dark") {
+          document.querySelector('meta[name="color-scheme"]').content = saved;
+        }
+      } catch (e) {}
+    </script>
+    <meta name="theme-color" content="#F6F7F9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0E141D" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <header class="site-header" id="site-header">
+      <div class="header-inner">
+        <div class="brand-group">
+          <a class="site-logo" href="./index.html" aria-current="page" translate="no">
+            <img src="./favicon.svg" alt="" width="28" height="28" class="logo-mark" />
+            <span>Khrona</span>
+          </a>
+          <span class="version-pill" translate="no">1.0.0-rc.1</span>
+        </div>
+
+        <div class="header-actions">
+          <nav class="site-nav" aria-label="Primary">
+            <button
+              class="menu-button"
+              type="button"
+              popovertarget="site-menu"
+              popovertargetaction="toggle"
+              aria-controls="site-menu"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+              <span>Menu</span>
+            </button>
+
+            <ul id="site-menu" class="site-menu" popover="auto">
+              <li><a href="#quickstart">Quickstart</a></li>
+              <li><a href="#backends">Storage</a></li>
+              <li><a href="#lifecycle">Lifecycle</a></li>
+              <li><a href="#capabilities">Guarantees</a></li>
+              <li><a href="#ai-install">AI setup</a></li>
+              <li>
+                <a
+                  class="nav-github"
+                  href="https://github.com/juniormichieletto/khrona"
+                  rel="noreferrer"
+                >
+                  GitHub
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 17 17 7M7 7h10v10" />
+                  </svg>
+                </a>
+              </li>
+            </ul>
+          </nav>
+
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Toggle color theme">
+            <svg class="theme-icon theme-icon--sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon theme-icon--moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <span class="sr-only theme-label--to-dark">Switch to dark theme</span>
+            <span class="sr-only theme-label--to-light">Switch to light theme</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- Hero -->
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <h1 id="hero-title">Coroutine&#8209;native job scheduling for Kotlin and Ktor.</h1>
+            <p class="hero-lead">
+              Durable recurring jobs, Unix cron with timezones, fenced leases, and graceful shutdown — running directly inside your service without a separate broker.
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#quickstart">Read quickstart</a>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/juniormichieletto/khrona"
+                rel="noreferrer"
+              >
+                View on GitHub
+              </a>
+            </div>
+            <dl class="hero-meta">
+              <div>
+                <dt>License</dt>
+                <dd>Apache 2.0</dd>
+              </div>
+              <div>
+                <dt>Distribution</dt>
+                <dd>Maven Central</dd>
+              </div>
+              <div>
+                <dt>Backends</dt>
+                <dd>Memory, JDBC, Redis</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="hero-code-panel">
+            <div class="code-window" translate="no">
+              <div class="code-chrome">
+                <div class="code-title">
+                  <span class="dot" aria-hidden="true"></span>
+                  <span>Application.kt</span>
+                </div>
+                <span class="copy">
+                  <button
+                    type="button"
+                    class="copy-button copy-button--dark"
+                    command="--copy"
+                    commandfor="hero-snippet"
+                    aria-label="Copy Kotlin Ktor example"
+                  >
+                    <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m5 12 5 5L20 7" />
+                    </svg>
+                  </button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+              <pre tabindex="0"><code id="hero-snippet"><span class="tk-kw">fun</span> Application.<span class="tk-fn">module</span>() {
+  <span class="tk-fn">install</span>(Khrona) {
+    store = <span class="tk-ty">JdbcJobStore</span>(dataSource, <span class="tk-ty">PostgresDialect</span>())
+    <span class="tk-fn">shutdownTimeout</span>(<span class="tk-num">20</span>.seconds)
+  }
+
+  <span class="tk-fn">launch</span> {
+    <span class="tk-fn">scheduler</span> {
+      <span class="tk-fn">job</span>(<span class="tk-str">"daily-report"</span>) {
+        <span class="tk-fn">cron</span>(<span class="tk-str">"0 9 * * 1-5"</span>, ZoneId.<span class="tk-fn">of</span>(<span class="tk-str">"America/New_York"</span>))
+        concurrencyPolicy = <span class="tk-ty">ConcurrencyPolicy</span>.FORBID
+        retry {
+          maxAttempts = <span class="tk-num">5</span>
+          initialDelay = <span class="tk-num">10</span>.seconds
+          factor = <span class="tk-num">2.0</span>
+        }
+        <span class="tk-fn">execute</span> { payload -&gt;
+          <span class="tk-fn">checkpoint</span>()
+          <span class="tk-fn">generateReport</span>(executionId, payload)
+        }
+      }
+    }
+  }
+}</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quickstart & Gradle Tabs -->
+      <section class="section" id="quickstart" aria-labelledby="quickstart-title">
+        <div class="container">
+          <div class="section-header">
+            <h2 id="quickstart-title">Add Khrona in minutes</h2>
+            <p>
+              Pick the runtime integration and storage backend that match your service. All artifacts are published under <code translate="no">io.github.juniormichieletto</code> on Maven Central, while Kotlin packages use <code translate="no">io.khrona.*</code>.
+            </p>
+          </div>
+
+          <div class="tabs-shell" data-tabs>
+            <div class="tablist" focusgroup="tablist nomemory" role="tablist" aria-label="Quickstart configurations">
+              <button type="button" role="tab" id="tab-gradle" aria-selected="true" focusgroupstart>Gradle dependencies</button>
+              <button type="button" role="tab" id="tab-memory" aria-selected="false">Ktor + Memory</button>
+              <button type="button" role="tab" id="tab-jdbc" aria-selected="false">Ktor + JDBC</button>
+              <button type="button" role="tab" id="tab-redis" aria-selected="false">Ktor + Redis</button>
+              <button type="button" role="tab" id="tab-standalone" aria-selected="false">Standalone Kotlin</button>
+            </div>
+
+            <div class="tabpanels">
+              <div role="tabpanel" aria-labelledby="tab-gradle" tabindex="0">
+                <div class="code-card copyable" translate="no">
+                  <span class="copy">
+                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-gradle" aria-label="Copy Gradle dependencies">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                  <pre tabindex="0"><code id="code-gradle"><span class="tk-cm">// build.gradle.kts</span>
+repositories {
+    <span class="tk-fn">mavenCentral</span>()
+}
+
+dependencies {
+    <span class="tk-cm">// Ktor plugin (or use khrona-core for standalone Kotlin apps)</span>
+    <span class="tk-fn">implementation</span>(<span class="tk-str">"io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1"</span>)
+
+    <span class="tk-cm">// Choose one storage backend</span>
+    <span class="tk-fn">implementation</span>(<span class="tk-str">"io.github.juniormichieletto:khrona-store-memory:1.0.0-rc.1"</span>)
+    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-store-jdbc:1.0.0-rc.1")</span>
+    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-store-redis:1.0.0-rc.1")</span>
+
+    <span class="tk-cm">// Optional Micrometer &amp; OpenTelemetry adapters</span>
+    <span class="tk-cm">// implementation("io.github.juniormichieletto:khrona-observability:1.0.0-rc.1")</span>
+}</code></pre>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="tab-memory" hidden="until-found">
+                <div class="code-card copyable" translate="no">
+                  <span class="copy">
+                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-memory" aria-label="Copy Ktor Memory quickstart">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                  <pre tabindex="0"><code id="code-memory"><span class="tk-kw">import</span> io.khrona.ktor.*
+<span class="tk-kw">import</span> io.khrona.store.memory.MemoryJobStore
+<span class="tk-kw">import</span> io.ktor.server.application.*
+<span class="tk-kw">import</span> kotlinx.coroutines.launch
+<span class="tk-kw">import</span> kotlin.time.Duration.Companion.minutes
+
+<span class="tk-kw">fun</span> Application.<span class="tk-fn">module</span>() {
+    <span class="tk-fn">install</span>(Khrona) {
+        store = <span class="tk-ty">MemoryJobStore</span>()
+    }
+
+    <span class="tk-fn">launch</span> {
+        <span class="tk-fn">scheduler</span> {
+            <span class="tk-fn">job</span>(<span class="tk-str">"heartbeat"</span>) {
+                <span class="tk-fn">every</span>(<span class="tk-num">1</span>.minutes)
+                <span class="tk-fn">execute</span> {
+                    <span class="tk-fn">println</span>(<span class="tk-str">"Khrona is alive!"</span>)
+                }
+            }
+        }
+    }
+}</code></pre>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="tab-jdbc" hidden="until-found">
+                <div class="code-card copyable" translate="no">
+                  <span class="copy">
+                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-jdbc" aria-label="Copy Ktor JDBC setup">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                  <pre tabindex="0"><code id="code-jdbc"><span class="tk-kw">import</span> io.khrona.ktor.*
+<span class="tk-kw">import</span> io.khrona.store.jdbc.JdbcJobStore
+<span class="tk-kw">import</span> io.khrona.store.jdbc.PostgresDialect <span class="tk-cm">// Or MySqlDialect, H2Dialect, OracleDialect</span>
+<span class="tk-kw">import</span> kotlinx.coroutines.runBlocking
+
+<span class="tk-kw">val</span> store = <span class="tk-ty">JdbcJobStore</span>(dataSource, <span class="tk-ty">PostgresDialect</span>())
+<span class="tk-fn">runBlocking</span> { store.<span class="tk-fn">migrate</span>() } <span class="tk-cm">// Or manage khrona_jobs / khrona_executions via Flyway</span>
+
+<span class="tk-fn">install</span>(Khrona) {
+    <span class="tk-kw">this</span>.store = store
+}</code></pre>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="tab-redis" hidden="until-found">
+                <div class="code-card copyable" translate="no">
+                  <span class="copy">
+                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-redis" aria-label="Copy Ktor Redis setup">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                  <pre tabindex="0"><code id="code-redis"><span class="tk-kw">import</span> io.khrona.store.redis.RedisJobStore
+<span class="tk-kw">import</span> io.khrona.store.redis.RedisJobStoreConfig
+<span class="tk-kw">import</span> java.time.Duration
+
+<span class="tk-kw">val</span> store = <span class="tk-ty">RedisJobStore</span>(
+    <span class="tk-ty">RedisJobStoreConfig</span>(
+        redisUri = <span class="tk-str">"redis://localhost:6379"</span>,
+        namespace = <span class="tk-str">"khrona-prod"</span>,
+        commandTimeout = Duration.<span class="tk-fn">ofSeconds</span>(<span class="tk-num">2</span>),
+        autoReconnect = <span class="tk-kw">true</span>,
+        requestQueueSize = <span class="tk-num">10_000</span>
+    )
+)
+
+<span class="tk-fn">install</span>(Khrona) {
+    <span class="tk-kw">this</span>.store = store
+}</code></pre>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="tab-standalone" hidden="until-found">
+                <div class="code-card copyable" translate="no">
+                  <span class="copy">
+                    <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-standalone" aria-label="Copy Standalone Kotlin setup">
+                      <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                      <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                  <pre tabindex="0"><code id="code-standalone"><span class="tk-kw">import</span> io.khrona.core.*
+<span class="tk-kw">import</span> io.khrona.store.memory.MemoryJobStore
+<span class="tk-kw">import</span> kotlinx.coroutines.runBlocking
+<span class="tk-kw">import</span> kotlin.time.Duration.Companion.seconds
+
+<span class="tk-kw">val</span> config = <span class="tk-ty">Khrona</span> {
+    store = <span class="tk-ty">MemoryJobStore</span>()
+    <span class="tk-fn">pollingInterval</span>(<span class="tk-num">5</span>.seconds)
+}
+
+<span class="tk-kw">val</span> scheduler = <span class="tk-ty">Scheduler</span>(config)
+scheduler.<span class="tk-fn">start</span>()
+
+<span class="tk-fn">runBlocking</span> {
+    scheduler.<span class="tk-fn">registerJob</span>(<span class="tk-fn">job</span>(<span class="tk-str">"one-time-task"</span>) {
+        <span class="tk-fn">once</span>()
+        <span class="tk-fn">execute</span> { <span class="tk-fn">println</span>(<span class="tk-str">"Hello!"</span>) }
+    })
+    scheduler.<span class="tk-fn">trigger</span>(<span class="tk-str">"one-time-task"</span>, payload = <span class="tk-str">"Ad-hoc data"</span>)
+    scheduler.<span class="tk-fn">stop</span>()
+}</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Storage Backends -->
+      <section class="section section--rule" id="backends" aria-labelledby="backends-title">
+        <div class="container">
+          <div class="section-header">
+            <h2 id="backends-title">One JobStore SPI, three production backends</h2>
+            <p>
+              Develop locally with in-memory storage and swap to JDBC or Redis in production without rewriting job definitions. Every store enforces identical payload normalization via <code translate="no">PayloadCodec</code>.
+            </p>
+          </div>
+
+          <div class="backend-grid">
+            <article class="backend-item">
+              <div class="backend-head">
+                <h3 translate="no">MemoryJobStore</h3>
+                <span class="tag">Local &amp; tests</span>
+              </div>
+              <p>
+                Zero-dependency ephemeral execution for unit tests, prototyping, and single-process apps. Normalizes payloads identically to JDBC and Redis so bugs surface early.
+              </p>
+              <ul class="spec-list">
+                <li>Module: <code translate="no">khrona-store-memory</code></li>
+                <li>State: In-process memory</li>
+                <li>Setup: No migrations or external infra</li>
+              </ul>
+            </article>
+
+            <article class="backend-item">
+              <div class="backend-head">
+                <h3 translate="no">JdbcJobStore</h3>
+                <span class="tag tag--primary">Relational SQL</span>
+              </div>
+              <p>
+                Durable persistence across restarts and multi-node clusters. Uses <code translate="no">FOR UPDATE SKIP LOCKED</code> on PostgreSQL, MySQL 8, and Oracle to prevent duplicate claiming.
+              </p>
+              <ul class="spec-list">
+                <li>Module: <code translate="no">khrona-store-jdbc</code></li>
+                <li>Dialects: PostgreSQL, MySQL 8, Oracle, H2</li>
+                <li>Schema: Built-in <code translate="no">migrate()</code> or Flyway SQL</li>
+              </ul>
+            </article>
+
+            <article class="backend-item">
+              <div class="backend-head">
+                <h3 translate="no">RedisJobStore</h3>
+                <span class="tag tag--teal">Low latency</span>
+              </div>
+              <p>
+                Distributed coordination backed by hashes, sorted sets, and atomic Lua scripts for claiming, fenced leases, stale recovery, and lock replacement.
+              </p>
+              <ul class="spec-list">
+                <li>Module: <code translate="no">khrona-store-redis</code></li>
+                <li>Durability: AOF/RDB with <code translate="no">noeviction</code></li>
+                <li>Cluster: Single-slot hash-tag namespaces</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Interactive Fenced-Lease Execution Lifecycle -->
+      <section class="section section--rule" id="lifecycle" aria-labelledby="lifecycle-title">
+        <div class="container">
+          <div class="section-header">
+            <h2 id="lifecycle-title">How every execution stays fenced and recoverable</h2>
+            <p>
+              Khrona represents locks directly as active execution rows with expiring leases instead of fragile global mutexes. Select any stage to inspect the exact store guarantee.
+            </p>
+          </div>
+
+          <div class="lifecycle-board">
+            <div class="lifecycle-track" role="tablist" aria-label="Execution lifecycle stages">
+              <button type="button" class="stage-node" role="tab" id="stage-pending" aria-selected="true" data-stage="pending">
+                <span class="stage-dot stage-dot--slate" aria-hidden="true"></span>
+                <span class="stage-name" translate="no">PENDING</span>
+                <span class="stage-sub">Persisted run</span>
+              </button>
+              <span class="stage-connector" aria-hidden="true"></span>
+
+              <button type="button" class="stage-node" role="tab" id="stage-claimed" aria-selected="false" data-stage="claimed">
+                <span class="stage-dot stage-dot--cobalt" aria-hidden="true"></span>
+                <span class="stage-name" translate="no">CLAIMED</span>
+                <span class="stage-sub">Fenced token</span>
+              </button>
+              <span class="stage-connector" aria-hidden="true"></span>
+
+              <button type="button" class="stage-node" role="tab" id="stage-running" aria-selected="false" data-stage="running">
+                <span class="stage-dot stage-dot--teal" aria-hidden="true"></span>
+                <span class="stage-name" translate="no">RUNNING</span>
+                <span class="stage-sub">Heartbeat active</span>
+              </button>
+              <span class="stage-connector" aria-hidden="true"></span>
+
+              <button type="button" class="stage-node" role="tab" id="stage-retry" aria-selected="false" data-stage="retry">
+                <span class="stage-dot stage-dot--amber" aria-hidden="true"></span>
+                <span class="stage-name" translate="no">RETRY</span>
+                <span class="stage-sub">Backoff &amp; jitter</span>
+              </button>
+              <span class="stage-connector" aria-hidden="true"></span>
+
+              <button type="button" class="stage-node" role="tab" id="stage-terminal" aria-selected="false" data-stage="terminal">
+                <span class="stage-dot stage-dot--ink" aria-hidden="true"></span>
+                <span class="stage-name" translate="no">TERMINAL</span>
+                <span class="stage-sub">Success / DLQ</span>
+              </button>
+            </div>
+
+            <div class="lifecycle-detail" id="lifecycle-detail" role="tabpanel" aria-labelledby="stage-pending" aria-live="polite">
+              <div class="detail-main">
+                <div class="detail-kicker" id="detail-status" translate="no">Stage: PENDING</div>
+                <h3 id="detail-title">Deterministic persistence before polling</h3>
+                <p id="detail-body">
+                  When a job is registered or manually triggered, Khrona persists a <code>PENDING</code> execution with its UTC <code>scheduled_at</code> instant, optional structured JSON payload, and <code>correlationId</code>. Misfired jobs are evaluated against <code>FIRE_NOW</code> or <code>IGNORE</code> before claiming.
+                </p>
+              </div>
+              <div class="detail-contract">
+                <div class="detail-contract-label">Store contract</div>
+                <code id="detail-spi" translate="no">saveExecution() &rarr; listEligibleExecutions()</code>
+                <p class="detail-note" id="detail-note">
+                  Recurring runs preserve cadence by computing the next occurrence from the previous <code>scheduledAt</code>; <code>MisfirePolicy.IGNORE</code> advances from current time instead.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Production Guarantees -->
+      <section class="section section--rule" id="capabilities" aria-labelledby="capabilities-title">
+        <div class="container">
+          <div class="section-header">
+            <h2 id="capabilities-title">Built for real production workloads</h2>
+            <p>
+              Operational controls live in <code translate="no">khrona-core</code> with minimal runtime dependencies, so host services keep full ownership of HTTP routes, auth, and telemetry exporters.
+            </p>
+          </div>
+
+          <div class="matrix-grid">
+            <article class="matrix-cell">
+              <h3>Flexible triggers &amp; timezones</h3>
+              <p>
+                Schedule with Kotlin <code translate="no">Duration</code> intervals (<code translate="no">every(5.minutes)</code>) or standard 5-field Unix cron expressions with optional <code translate="no">ZoneId</code> wall-clock evaluation.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Exponential retries &amp; DLQ</h3>
+              <p>
+                Configure <code translate="no">maxAttempts</code>, <code translate="no">initialDelay</code>, <code translate="no">maxDelay</code>, factor, and jitter. Exhausted runs move to <code translate="no">DEAD_LETTERED</code> with atomic inspect and replay APIs.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Concurrency policies</h3>
+              <p>
+                Coordinate overlapping work globally by <code translate="no">lockKey</code> using <code translate="no">FORBID</code> (skip overlap), <code translate="no">REPLACE</code> (supersede and cancel older runs), or <code translate="no">ALLOW</code>.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Graceful shutdown &amp; checkpoints</h3>
+              <p>
+                <code translate="no">scheduler.stop()</code> halts polling, waits up to <code translate="no">shutdownTimeout</code> (default 25s), and lets handlers call <code translate="no">checkpoint()</code> to release work cleanly back to <code translate="no">PENDING</code>.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Bounded retention cleanup</h3>
+              <p>
+                Enabled by default (14-day max age, hourly with 10% jitter, 1,000 rows per batch). <code translate="no">DEAD_LETTERED</code> and <code translate="no">REPLAYED</code> records are preserved automatically for operator review.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Observability &amp; health</h3>
+              <p>
+                Zero-dependency <code translate="no">KhronaObserver</code> SPI, Slf4j MDC <code translate="no">correlationId</code> propagation, <code translate="no">scheduler.health()</code> readiness checks, and optional Micrometer + OpenTelemetry adapters.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Structured payloads</h3>
+              <p>
+                JSON-compatible maps, lists, and <code translate="no">@Serializable</code> classes round-trip via <code translate="no">PayloadCodec</code> identically across Memory, JDBC, and Redis. Malformed persisted JSON fails fast at the store boundary.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Job management &amp; reconciliation</h3>
+              <p>
+                Built-in <code translate="no">Scheduler</code> APIs for <code translate="no">listJobOverviews()</code>, history, manual triggers, persistent <code translate="no">pauseJob</code>/<code translate="no">resumeJob</code>, local <code translate="no">stopExecution</code>, and removed-handler <code translate="no">tombstoneJob</code> reconciliation.
+              </p>
+            </article>
+
+            <article class="matrix-cell">
+              <h3>Diagnostics &amp; verification</h3>
+              <p>
+                Bounded <code translate="no">ErrorDiagnosticFormatter</code> with custom secret/PII redaction. Verified by Dockerized Ktor E2E suites (<code translate="no">e2eTest</code>) and CPU/memory benchmarks (<code translate="no">perfTest</code>) across backends.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Install with an AI Agent -->
+      <section class="section section--rule" id="ai-install" aria-labelledby="ai-install-title">
+        <div class="container ai-grid">
+          <div class="ai-copy">
+            <h2 id="ai-install-title">Install with an AI agent</h2>
+            <p>
+              Paste this prompt into Antigravity, Codex, or Claude Code inside an existing Ktor project to add Khrona, wire a smoke-test heartbeat job, and verify the build.
+            </p>
+          </div>
+          <div class="code-card copyable ai-prompt-card">
+            <span class="copy">
+              <button type="button" class="copy-button copy-button--dark" command="--copy" commandfor="code-ai-prompt" aria-label="Copy AI agent installation prompt">
+                <svg class="icon-copy" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                <svg class="icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="code-ai-prompt">Install Khrona 1.0.0-rc.1 in this Ktor project:
+
+1. Ensure mavenCentral() is configured in settings.gradle.kts or build.gradle.kts.
+2. Add io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1 and khrona-store-memory:1.0.0-rc.1 (or jdbc/redis if requested).
+3. In the Ktor Application module, install(Khrona) { store = MemoryJobStore() } using io.khrona.* imports, then register a heartbeat job running every(1.minutes).
+4. Run ./gradlew build and confirm the app logs "Starting Khrona Scheduler" and completes the heartbeat job.</code></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="./favicon.svg" alt="" width="22" height="22" />
+          <span><strong translate="no">Khrona</strong> — Named after Chronos (χρόνος, time). Licensed under Apache 2.0.</span>
+        </div>
+        <ul class="footer-links">
+          <li><a href="https://github.com/juniormichieletto/khrona#readme" rel="noreferrer">README</a></li>
+          <li><a href="https://github.com/juniormichieletto/khrona/blob/main/CHANGELOG.md" rel="noreferrer">Changelog</a></li>
+          <li><a href="https://github.com/juniormichieletto/khrona/blob/main/docs/upgrades.md" rel="noreferrer">Upgrade guide</a></li>
+          <li><a href="https://github.com/juniormichieletto/khrona/blob/main/SECURITY.md" rel="noreferrer">Security</a></li>
+          <li><a href="https://github.com/juniormichieletto/khrona" rel="noreferrer">GitHub</a></li>
+        </ul>
+      </div>
+    </footer>
+
+    <script src="./main.js" defer></script>
+  </body>
+</html>
