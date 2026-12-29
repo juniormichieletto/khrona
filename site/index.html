@@ -648,6 +648,80 @@ dependencies {
         </div>
       </section>
 
+      <!-- Why Khrona -->
+      <section class="section section--rule" id="why-khrona" aria-labelledby="why-khrona-title">
+        <div class="container">
+          <div class="section-head">
+            <h2 id="why-khrona-title">Why Khrona?</h2>
+            <p>
+              Scheduling background work in Kotlin and Ktor without Spring usually means choosing between a fragile coroutine loop and a heavy Java framework. Here is how Khrona compares.
+            </p>
+          </div>
+
+          <div class="compare-wrap" tabindex="0" role="region" aria-label="Comparison between Khrona, Quartz, JobRunr, and manual coroutine loops">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th scope="col">Capability</th>
+                  <th scope="col" class="compare-col--khrona">Khrona</th>
+                  <th scope="col">Quartz</th>
+                  <th scope="col">JobRunr</th>
+                  <th scope="col"><code>while (true) { delay() }</code></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Coroutine-native</th>
+                  <td class="compare-col--khrona">Yes (<code>suspend</code>, structured cancellation)</td>
+                  <td>Thread-based</td>
+                  <td>Thread / lambda</td>
+                  <td>Yes</td>
+                </tr>
+                <tr>
+                  <th scope="row">Footprint</th>
+                  <td class="compare-col--khrona">Lightweight Kotlin + Ktor plugin</td>
+                  <td>Heavy Java API</td>
+                  <td>Medium</td>
+                  <td>Zero</td>
+                </tr>
+                <tr>
+                  <th scope="row">Persistent stores</th>
+                  <td class="compare-col--khrona">PostgreSQL, MySQL, Oracle, H2, Redis</td>
+                  <td>JDBC</td>
+                  <td>SQL / NoSQL</td>
+                  <td>None</td>
+                </tr>
+                <tr>
+                  <th scope="row">Fenced lease safety</th>
+                  <td class="compare-col--khrona">Built-in (heartbeat + expiry)</td>
+                  <td>Lock-based</td>
+                  <td>Built-in</td>
+                  <td>None</td>
+                </tr>
+                <tr>
+                  <th scope="row">Retries, misfires &amp; DLQ</th>
+                  <td class="compare-col--khrona">Built-in</td>
+                  <td>Partial / manual</td>
+                  <td>Built-in</td>
+                  <td>Manual</td>
+                </tr>
+                <tr>
+                  <th scope="row">Observability</th>
+                  <td class="compare-col--khrona">Zero-dep SPI, Micrometer, OTel</td>
+                  <td>Manual</td>
+                  <td>Dashboard + metrics</td>
+                  <td>Manual</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <p class="compare-note">
+            <strong>When not to use Khrona:</strong> if you need a full workflow/DAG orchestrator (use Temporal), already rely on Spring&rsquo;s scheduling stack, or want a pre-built web dashboard out of the box (use JobRunr).
+          </p>
+        </div>
+      </section>
+
       <!-- Install with an AI Agent -->
       <section class="section section--rule" id="ai-install" aria-labelledby="ai-install-title">
         <div class="container ai-grid">

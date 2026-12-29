@@ -1,0 +1,51 @@
+# Khrona
+
+> Coroutine-native distributed job scheduling and background execution runtime for Kotlin and Ktor — cron, interval, and one-time triggers, retries, misfire policies, DLQ, and fenced lease locking on PostgreSQL, MySQL, Oracle, H2, or Redis.
+
+- Latest version: `1.0.0-rc.1`
+- Maven group: `io.github.juniormichieletto`
+- License: Apache 2.0
+- Repository: https://github.com/juniormichieletto/khrona
+- Docs / Landing page: https://juniormichieletto.github.io/khrona/
+
+## Modules
+
+- `io.github.juniormichieletto:khrona-core:1.0.0-rc.1` — Standalone Kotlin scheduler runtime, DSL, triggers, retry/misfire/concurrency policies, and `JobStore` / `KhronaObserver` SPIs.
+- `io.github.juniormichieletto:khrona-ktor:1.0.0-rc.1` — First-class Ktor plugin with lifecycle integration.
+- `io.github.juniormichieletto:khrona-store-memory:1.0.0-rc.1` — In-memory `JobStore` for development and testing.
+- `io.github.juniormichieletto:khrona-store-jdbc:1.0.0-rc.1` — Persistent JDBC `JobStore` (PostgreSQL, MySQL, Oracle, H2) with fenced leases and schema migrations.
+- `io.github.juniormichieletto:khrona-store-redis:1.0.0-rc.1` — Distributed Redis `JobStore` with atomic Lua claiming, fenced leases, and stale recovery.
+- `io.github.juniormichieletto:khrona-observability:1.0.0-rc.1` — Optional Micrometer and OpenTelemetry observer adapters.
+
+## Quick Start (Ktor + In-Memory)
+
+```kotlin
+import io.khrona.ktor.*
+import io.khrona.store.memory.MemoryJobStore
+import io.ktor.server.application.*
+import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.minutes
+
+fun Application.module() {
+    install(Khrona) {
+        store = MemoryJobStore() // Swap for JdbcJobStore or RedisJobStore in production
+    }
+
+    launch {
+        scheduler {
+            job("cleanup") {
+                every(5.minutes)
+                execute { println("Running scheduled task") }
+            }
+        }
+    }
+}
+```
+
+## Documentation
+
+- [README](https://github.com/juniormichieletto/khrona/blob/main/README.md)
+- [Support Matrix](https://github.com/juniormichieletto/khrona/blob/main/docs/support-matrix.md)
+- [API & Compatibility](https://github.com/juniormichieletto/khrona/blob/main/docs/api-and-compatibility.md)
+- [Changelog](https://github.com/juniormichieletto/khrona/blob/main/CHANGELOG.md)
+- [Maven Central (`khrona-ktor`)](https://central.sonatype.com/artifact/io.github.juniormichieletto/khrona-ktor)

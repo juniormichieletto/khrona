@@ -1,13 +1,34 @@
 # Khrona
 
-**Khrona** is a coroutine-native job scheduling and background execution runtime designed for Kotlin and deeply integrated with Ktor.
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.juniormichieletto/khrona-ktor?label=maven%20central)](https://central.sonatype.com/artifact/io.github.juniormichieletto/khrona-ktor)
+[![CI](https://github.com/juniormichieletto/khrona/actions/workflows/ci.yml/badge.svg)](https://github.com/juniormichieletto/khrona/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Website](https://img.shields.io/badge/docs-github%20pages-2ea44f)](https://juniormichieletto.github.io/khrona/)
 
-It provides a reliable, idiomatic, and production-capable platform for background tasks, ranging from simple recurring jobs to distributed-safe persistent executions.
+**Khrona** is a coroutine-native job scheduling and background execution runtime designed for Kotlin and deeply integrated with Ktor — reliable cron, retries, and fenced distributed locking on PostgreSQL, MySQL, Oracle, or Redis, without pulling in Quartz, Spring, or fragile `while (true) { delay(...) }` loops.
+
+```kotlin
+fun Application.module() {
+    install(Khrona) {
+        store = MemoryJobStore() // Swap for JdbcJobStore or RedisJobStore in production
+    }
+
+    launch {
+        scheduler {
+            job("cleanup") {
+                every(5.minutes)
+                execute { println("Running scheduled task") }
+            }
+        }
+    }
+}
+```
 
 > **Etymology:** The name **Khrona** is inspired by **Chronos** (Ancient Greek: χρόνος, “time”), the personification of time and the root of modern terms like “chronology.” The stylized spelling reflects a modern, system-oriented interpretation of temporal control and scheduling.
 
 ## Table of Contents
 
+- [Why Khrona?](#why-khrona)
 - [Features](#features)
 - [Installation](#installation)
 - [Install with an AI Agent](#install-with-an-ai-agent)
@@ -43,6 +64,21 @@ It provides a reliable, idiomatic, and production-capable platform for backgroun
 - [Job Execution Flow](#job-execution-flow)
 - [Roadmap](#roadmap)
 - [License](#license)
+
+## Why Khrona?
+
+If you run Kotlin and Ktor without Spring, scheduling background work usually means choosing between a fragile coroutine loop or a heavy Java framework. Khrona sits in the middle:
+
+| Capability | Khrona | Quartz | JobRunr | `while (true) { delay(...) }` |
+| --- | --- | --- | --- | --- |
+| **Coroutine-native** | Yes (`suspend` handlers, structured cancellation) | Thread-based | Thread/lambda-based | Yes |
+| **Framework footprint** | Lightweight Kotlin + Ktor plugin | Heavy Java legacy API | Medium (often Spring-oriented) | Zero |
+| **Persistent & distributed** | JDBC (Postgres, MySQL, Oracle, H2) & Redis | JDBC (`JobStoreTX`) | SQL / NoSQL | No (lost on restart / duplicates per pod) |
+| **Fenced lease safety** | Built-in (`claimed_by`, expiry, heartbeat) | Lock-based clustering | Built-in | No |
+| **Retries, misfires & DLQ** | Built-in | Partial / manual | Built-in | Manual |
+| **Observability** | Zero-dep SPI + Micrometer & OTel adapters | Manual | Dashboard / metrics | Manual |
+
+**When *not* to use Khrona:** if you already live inside Spring Boot with `@Scheduled`, need a full workflow/DAG orchestrator (use Temporal), or want a pre-built web dashboard out of the box (use JobRunr).
 
 ## Features
 
