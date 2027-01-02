@@ -9,6 +9,10 @@ buildscript {
                 useVersion("3.6.1")
                 because("Patch GHSA-6fmv-xxpf-w3cw (directory traversal) in transitive JReleaser dependency")
             }
+            if (requested.group == "org.bouncycastle" && requested.name == "bcprov-jdk18on") {
+                useVersion("1.86")
+                because("Patch GHSA-9pwp-9qqc-pr26, GHSA-cggx-vw4r-j93f, and GHSA-qp49-qgx5-5m26 in transitive JReleaser/sshj dependency")
+            }
         }
     }
 }
@@ -44,6 +48,15 @@ subprojects {
     apply(plugin = "jacoco")
     apply(plugin = "maven-publish")
     apply(plugin = "signing")
+
+    configurations.matching { it.name.contains("test", ignoreCase = true) }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.apache.commons" && requested.name == "commons-compress") {
+                useVersion("1.28.0")
+                because("Patch GHSA-4g9r-vxhx-9pgx and GHSA-4265-ccf5-phj5 in transitive Testcontainers dependency")
+            }
+        }
+    }
 
     configure<JacocoPluginExtension> {
         toolVersion = "0.8.16"
