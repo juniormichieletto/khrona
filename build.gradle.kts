@@ -58,6 +58,15 @@ subprojects {
         }
     }
 
+    configurations.matching { it.name == "kotlinBouncyCastleConfiguration" }.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.bouncycastle") {
+                useVersion("1.86")
+                because("Patch GHSA-9pwp-9qqc-pr26, GHSA-cggx-vw4r-j93f, and GHSA-qp49-qgx5-5m26 in Kotlin Gradle plugin BouncyCastle configuration")
+            }
+        }
+    }
+
     configure<JacocoPluginExtension> {
         toolVersion = "0.8.16"
     }
