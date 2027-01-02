@@ -1504,7 +1504,13 @@ class ObservabilityTest {
             scheduler.start()
             withTimeout(3_000) { jobRan.await() }
             withTimeout(3_000) {
-                while (!siblingSawSample.get() || !siblingSawCompleted.get()) delay(15)
+                while (
+                    !siblingSawSample.get() ||
+                    !siblingSawCompleted.get() ||
+                    scheduler.health().status != HealthStatus.UP
+                ) {
+                    delay(15)
+                }
             }
             assertEquals(HealthStatus.UP, scheduler.health().status)
             scheduler.stop()

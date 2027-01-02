@@ -10,6 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.slf4j.MDC
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -514,14 +515,20 @@ class SchedulerCoverageTest {
         val releasable = JobExecution(jobId = "shutdown-releasable", scheduledAt = Instant.now())
         val claimed = JobExecution(jobId = "shutdown-claimed", scheduledAt = Instant.now())
         val throwing = JobExecution(jobId = "shutdown-throwing", scheduledAt = Instant.now())
+        val releasableStarted = CompletableDeferred<Unit>()
+        val claimedStarted = CompletableDeferred<Unit>()
+        val throwingStarted = CompletableDeferred<Unit>()
         val job = job("shutdown-releasable", OneTimeTrigger(Instant.now())) {
-            delay(1_000)
+            releasableStarted.complete(Unit)
+            delay(10_000)
         }
         val claimedJob = job("shutdown-claimed", OneTimeTrigger(Instant.now())) {
-            delay(1_000)
+            claimedStarted.complete(Unit)
+            delay(10_000)
         }
         val throwingJob = job("shutdown-throwing", OneTimeTrigger(Instant.now())) {
-            delay(1_000)
+            throwingStarted.complete(Unit)
+            delay(10_000)
         }
         store.saveJob(job)
         store.saveJob(claimedJob)
@@ -537,7 +544,7 @@ class SchedulerCoverageTest {
                 jobs.add(job)
                 jobs.add(claimedJob)
                 jobs.add(throwingJob)
-                shutdownTimeout = Duration.ofMillis(10)
+                shutdownTimeout = Duration.ofMillis(1_000)
                 heartbeatInterval = Duration.ofMillis(100)
                 executionLeaseDuration = Duration.ofMillis(500)
             },
@@ -545,7 +552,11 @@ class SchedulerCoverageTest {
         )
 
         scheduler.pollAndExecute()
-        delay(30)
+        withTimeout(3_000) {
+            releasableStarted.await()
+            claimedStarted.await()
+            throwingStarted.await()
+        }
         scheduler.stop()
         scope.cancel()
 
